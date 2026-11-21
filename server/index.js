@@ -4,7 +4,7 @@ import { WebSocketServer } from 'ws';
 import { createLobby } from './lobby.js';
 
 /** Starts the HTTP + WebSocket server. Timers can be shortened for tests. */
-export function startServer({ port = Number(process.env.PORT) || 8787, ...timers } = {}) {
+export function startServer({ port = Number(process.env.PORT) || 8790, ...timers } = {}) {
   const http = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('ok');
