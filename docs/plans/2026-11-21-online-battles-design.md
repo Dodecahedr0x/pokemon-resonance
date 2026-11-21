@@ -17,6 +17,11 @@ Let two players battle each other online, each on their own phone, from a list o
 
 ## Architecture
 
+> **Update (same day, agreed with the user):** sync is by state, not by replaying actions. The active phone sends each
+> step it played (battle state + event list) and the final state; the other phone shows the steps and then takes on
+> the final state. This removes the shared seed, the state hash and the « désynchronisation » outcome described below.
+> Teams are checked on the phones, not on the server. See `2026-11-21-online-battles.md` for the full list of changes.
+
 Lockstep simulation: both phones run the same battle; the server holds the lobby, relays challenges and turns, and
 owns the clocks. A server-authoritative battle was rejected (the combat engine is entangled with DOM code) and so was
 WebRTC (still needs a server for the lobby, fails on some mobile networks).
