@@ -6,7 +6,6 @@ const TERRAINS = ['arene', 'gue', 'roche', 'herbes', 'stade'];
 const RATE_PER_SECOND = 20;
 const MIN_RESUME_MS = 10000;
 // A turn this soon after its deadline was already on its way: it is not an answer to the timeout.
-const LATE_TURN_GRACE_MS = 2000;
 const FULL = 'Le salon est plein, réessayez plus tard.';
 
 const cleanName = s =>
@@ -38,7 +37,8 @@ export function createLobby(options = {}) {
     maxTimeouts: 3,
     pingMs: 25000,
     missedOverMs: 600000,
-    maxPerIp: 4,
+    maxPerIp: 20,
+    graceMs: 2000, // the server waits this much past the clock shown on the phones, for turns already on their way
     maxPlayers: 300,
     ...options,
   };
@@ -114,7 +114,7 @@ export function createLobby(options = {}) {
     clearTimeout(m.timer);
     m.deadline = Date.now() + ms;
     m.seats.forEach((_id, i) => send(bySeat(m, i + 1), { t: 'clock', j: m.j, ms }));
-    m.timer = setTimeout(() => onTimeout(m), ms);
+    m.timer = setTimeout(() => onTimeout(m), ms + T.graceMs);
   }
 
   function onTimeout(m) {
@@ -125,7 +125,6 @@ export function createLobby(options = {}) {
       return;
     }
     m.timedOut = j; // the turn this seat sends next answers the timeout: it does not reset the count
-    m.timedOutAt = Date.now();
     send(bySeat(m, j), { t: 'timeout' });
     startClock(m); // fallback if the phone never answers
   }
@@ -158,7 +157,6 @@ export function createLobby(options = {}) {
       state: null,
       timeouts: [0, 0],
       timedOut: 0, // seat whose turn timed out, until it sends that turn
-      timedOutAt: 0,
       timer: null,
       dropTimer: null,
       dropped: null, // private id of the player the match is waiting for
@@ -212,9 +210,9 @@ export function createLobby(options = {}) {
     }
     m.n++;
     m.state = msg.state ?? null;
-    // An answer to `timeout` (flagged by the phone, or arriving well after it) keeps the count; a turn that was
-    // already on its way when the clock ran out is a turn played in time.
-    const answered = m.timedOut === m.j && (msg.timeout === true || Date.now() - m.timedOutAt >= LATE_TURN_GRACE_MS);
+    // A turn sent after `timeout` keeps the count (whatever the phone says); turns already on their way when the
+    // phone's clock ran out arrive within the grace period, before `timeout` fires.
+    const answered = m.timedOut === m.j;
     m.timedOut = 0;
     if (!answered) {
       m.timeouts[m.j - 1] = 0;

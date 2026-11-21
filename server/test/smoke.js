@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startServer } from '../index.js';
 
-const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3, pingMs: 100, maxPerIp: 100 };
+const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3, pingMs: 100, maxPerIp: 100, graceMs: 50 };
 
 function client(url, id, name, v = 'test', wsOptions = {}) {
   const ws = new WebSocket(url, wsOptions);
