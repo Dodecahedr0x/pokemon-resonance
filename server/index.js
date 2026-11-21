@@ -11,10 +11,11 @@ export function startServer({ port = Number(process.env.PORT) || 8790, ...timers
   });
   const wss = new WebSocketServer({ server: http, maxPayload: 1 << 20 });
   const lobby = createLobby(timers);
-  // Render's proxy puts the client's address first in x-forwarded-for.
+  // Render's proxy appends the address it saw to x-forwarded-for: the last entry is the one a client cannot forge.
   wss.on('connection', (ws, req) => {
     const fwd = String(req.headers['x-forwarded-for'] || '')
-      .split(',')[0]
+      .split(',')
+      .pop()
       .trim();
     lobby.connect(ws, fwd || req.socket.remoteAddress || '');
   });
