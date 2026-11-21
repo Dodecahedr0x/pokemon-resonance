@@ -1,7 +1,10 @@
+import { randomBytes } from 'node:crypto';
+
 const NAME_MAX = 16;
 const ID_RE = /^[a-z0-9]{6,24}$/;
 const TERRAINS = ['arene', 'gue', 'roche', 'herbes', 'stade'];
 const RATE_PER_SECOND = 20;
+const MIN_RESUME_MS = 10000;
 
 const cleanName = s =>
   String(s == null ? '' : s)
@@ -22,9 +25,14 @@ const validTeam = t =>
       x.every(v => (typeof v === 'string' && v.length <= 40) || (typeof v === 'number' && Number.isFinite(v)))
   );
 
+const validId = id => typeof id === 'string' && ID_RE.test(id);
+
 export function createLobby(options = {}) {
-  const T = { turnMs: 60000, reconnectMs: 60000, challengeMs: 30000, maxTimeouts: 3, ...options };
-  const players = new Map(); // id → { id, name, v, ws, match, challenge }
+  const T = { turnMs: 60000, reconnectMs: 60000, challengeMs: 30000, maxTimeouts: 3, pingMs: 25000, ...options };
+  // The hello id is private (it proves who reconnects); other clients only ever see the public pid.
+  const players = new Map(); // id → { id, pid, name, v, ws, match, challenge }
+  const byPid = new Map(); // pid → same record
+  const sockets = new Set();
   let nextMatch = 1;
   const allMatches = new Set();
 
@@ -34,6 +42,19 @@ export function createLobby(options = {}) {
     }
   };
 
+  function newPid() {
+    let pid;
+    do {
+      pid = randomBytes(6).toString('hex');
+    } while (byPid.has(pid));
+    return pid;
+  }
+
+  function removePlayer(p) {
+    players.delete(p.id);
+    byPid.delete(p.pid);
+  }
+
   function broadcastLobby() {
     for (const p of players.values()) {
       if (!p.ws) {
@@ -41,7 +62,7 @@ export function createLobby(options = {}) {
       }
       const list = [...players.values()]
         .filter(o => o !== p && o.ws && o.v === p.v)
-        .map(o => ({ id: o.id, name: o.name, busy: !!o.match }));
+        .map(o => ({ id: o.pid, name: o.name, busy: !!o.match }));
       send(p, { t: 'lobby', players: list });
     }
   }
@@ -56,7 +77,17 @@ export function createLobby(options = {}) {
     const target = players.get(c.to);
     if (reason) {
       send(p, { t: 'challengeEnd', reason, name: target ? target.name : '' });
-      send(target, { t: 'challengeEnd', reason: reason === 'declined' ? 'declined' : 'cancelled', name: p.name });
+      const targetReason = reason === 'declined' || reason === 'gone' ? reason : 'cancelled';
+      send(target, { t: 'challengeEnd', reason: targetReason, name: p.name });
+    }
+  }
+
+  // Ends every pending challenge to this player (theirs is handled separately).
+  function clearChallengesTo(p) {
+    for (const o of players.values()) {
+      if (o.challenge && o.challenge.to === p.id) {
+        clearChallenge(o, 'gone');
+      }
     }
   }
 
@@ -81,7 +112,20 @@ export function createLobby(options = {}) {
     startClock(m); // fallback if the phone never answers
   }
 
+  const startMessage = (m, me) => ({
+    t: 'start',
+    match: m.id,
+    me,
+    names: m.names,
+    teams: m.teams,
+    terrain: m.terrain,
+  });
+
   function startMatch(a, teamA, b, teamB) {
+    [a, b].forEach(p => {
+      clearChallenge(p, 'cancelled');
+      clearChallengesTo(p);
+    });
     const swap = Math.random() < 0.5;
     const [p1, p2] = swap ? [b, a] : [a, b];
     const [t1, t2] = swap ? [teamB, teamA] : [teamA, teamB];
@@ -97,6 +141,8 @@ export function createLobby(options = {}) {
       timeouts: [0, 0],
       timer: null,
       dropTimer: null,
+      dropped: null, // private id of the player the match is waiting for
+      paused: null, // turn time left when the pause started
       deadline: 0,
     };
     allMatches.add(m);
@@ -106,15 +152,6 @@ export function createLobby(options = {}) {
     startClock(m);
     broadcastLobby();
   }
-
-  const startMessage = (m, me) => ({
-    t: 'start',
-    match: m.id,
-    me,
-    names: m.names,
-    teams: m.teams,
-    terrain: m.terrain,
-  });
 
   function endMatch(m, winner, reason) {
     clearTimeout(m.timer);
@@ -128,7 +165,7 @@ export function createLobby(options = {}) {
       send(p, { t: 'over', winner, reason });
       p.match = null;
       if (!p.ws) {
-        players.delete(id);
+        removePlayer(p);
       }
     });
     broadcastLobby();
@@ -136,13 +173,13 @@ export function createLobby(options = {}) {
 
   function onTurn(p, msg) {
     const m = p.match;
-    if (!m || seatOf(m, p) !== m.j || msg.n !== m.n || !Array.isArray(msg.steps)) {
+    if (!m || m.dropTimer || seatOf(m, p) !== m.j || msg.n !== m.n || !Array.isArray(msg.steps)) {
       return;
     }
     m.n++;
-    m.state = msg.state;
+    m.state = msg.state ?? null;
     m.timeouts[m.j - 1] = 0;
-    send(bySeat(m, 3 - m.j), { t: 'turn', n: msg.n, steps: msg.steps, state: msg.state, final: !!msg.final });
+    send(bySeat(m, 3 - m.j), { t: 'turn', n: msg.n, steps: msg.steps, state: m.state, final: !!msg.final });
     if (msg.final) {
       endMatch(m, null, 'done');
       return;
@@ -152,12 +189,16 @@ export function createLobby(options = {}) {
   }
 
   function onChallenge(p, msg) {
-    const target = players.get(msg.to);
+    const target = byPid.get(msg.to);
     if (!target || target === p || !target.ws || target.v !== p.v || target.match || p.match || !validTeam(msg.team)) {
       send(p, { t: 'error', msg: 'Ce dresseur n’est plus disponible.' });
       return;
     }
-    if (p.challenge || [...players.values()].some(o => o.challenge && o.challenge.to === target.id)) {
+    if (p.challenge) {
+      send(p, { t: 'error', msg: 'Vous avez déjà un défi en attente.' });
+      return;
+    }
+    if ([...players.values()].some(o => o.challenge && o.challenge.to === target.id)) {
       send(p, { t: 'error', msg: 'Ce dresseur a déjà un défi en attente.' });
       return;
     }
@@ -166,11 +207,11 @@ export function createLobby(options = {}) {
       team: msg.team,
       timer: setTimeout(() => clearChallenge(p, 'expired'), T.challengeMs),
     };
-    send(target, { t: 'challenged', from: p.id, name: p.name });
+    send(target, { t: 'challenged', from: p.pid, name: p.name });
   }
 
   function onAnswer(p, msg) {
-    const from = players.get(msg.from);
+    const from = byPid.get(msg.from);
     const c = from && from.challenge;
     if (!c || c.to !== p.id) {
       return;
@@ -189,20 +230,18 @@ export function createLobby(options = {}) {
   }
 
   function hello(ws, msg) {
-    if (!ID_RE.test(String(msg.id || ''))) {
-      ws.close(1008, 'id');
-      return null;
-    }
     let p = players.get(msg.id);
-    if (p && p.ws && p.ws !== ws) {
-      p.ws.close(4000, 'replaced');
+    const previousWs = p ? p.ws : null;
+    if (previousWs && previousWs !== ws) {
+      previousWs.close(4000, 'replaced');
     }
     if (!p) {
-      p = { id: msg.id, match: null, challenge: null };
+      p = { id: msg.id, pid: newPid(), match: null, challenge: null };
       players.set(p.id, p);
+      byPid.set(p.pid, p);
     }
     Object.assign(p, { ws, name: cleanName(msg.name), v: String(msg.v || '').slice(0, 20) });
-    if (p.match) {
+    if (p.match && previousWs !== ws) {
       resume(p);
     }
     broadcastLobby();
@@ -211,26 +250,29 @@ export function createLobby(options = {}) {
 
   function resume(p) {
     const m = p.match;
-    clearTimeout(m.dropTimer);
-    m.dropTimer = null;
     const me = seatOf(m, p);
     send(p, startMessage(m, me));
     send(p, { t: 'resume', state: m.state, n: m.n, j: m.j });
-    send(bySeat(m, 3 - me), { t: 'resumed' });
-    startClock(m, Math.max(10000, Math.min(T.turnMs, m.paused || T.turnMs)));
+    if (m.dropped === p.id) {
+      clearTimeout(m.dropTimer);
+      m.dropTimer = null;
+      m.dropped = null;
+      send(bySeat(m, 3 - me), { t: 'resumed' });
+      startClock(m, Math.max(MIN_RESUME_MS, m.paused));
+      m.paused = null;
+    } else if (!m.dropTimer) {
+      // Socket replaced without a drop: the clock keeps its remaining time.
+      startClock(m, Math.max(MIN_RESUME_MS, m.deadline - Date.now()));
+    }
   }
 
   function dropped(p) {
     p.ws = null;
-    clearChallenge(p, null);
-    for (const o of players.values()) {
-      if (o.challenge && o.challenge.to === p.id) {
-        clearChallenge(o, 'gone');
-      }
-    }
+    clearChallenge(p, 'gone');
+    clearChallengesTo(p);
     const m = p.match;
     if (!m) {
-      players.delete(p.id);
+      removePlayer(p);
       broadcastLobby();
       return;
     }
@@ -240,6 +282,7 @@ export function createLobby(options = {}) {
     }
     clearTimeout(m.timer);
     m.paused = Math.max(0, m.deadline - Date.now());
+    m.dropped = p.id;
     const other = 3 - seatOf(m, p);
     send(bySeat(m, other), { t: 'paused', ms: T.reconnectMs });
     m.dropTimer = setTimeout(() => endMatch(m, other, 'disconnect'), T.reconnectMs);
@@ -247,6 +290,13 @@ export function createLobby(options = {}) {
   }
 
   function connect(ws) {
+    // Oversized or malformed frames emit 'error' (then 'close'); without a listener they would crash the process.
+    ws.on('error', () => {});
+    sockets.add(ws);
+    ws.isAlive = true;
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
     let me = null,
       count = 0,
       windowStart = Date.now();
@@ -270,6 +320,15 @@ export function createLobby(options = {}) {
         return;
       }
       if (msg.t === 'hello') {
+        const valid = validId(msg.id);
+        if (me && me.ws === ws && (!valid || me.id !== msg.id)) {
+          dropped(me);
+        }
+        if (!valid) {
+          me = null;
+          ws.close(1008, 'id');
+          return;
+        }
         me = hello(ws, msg);
         return;
       }
@@ -289,13 +348,30 @@ export function createLobby(options = {}) {
       }
     });
     ws.on('close', () => {
+      sockets.delete(ws);
       if (me && me.ws === ws) {
         dropped(me);
       }
     });
   }
 
+  // Heartbeat: a socket that did not answer the previous ping is dead (phone asleep, network gone).
+  const heartbeat =
+    T.pingMs > 0
+      ? setInterval(() => {
+          sockets.forEach(ws => {
+            if (!ws.isAlive) {
+              ws.terminate();
+              return;
+            }
+            ws.isAlive = false;
+            ws.ping();
+          });
+        }, T.pingMs)
+      : null;
+
   function stop() {
+    clearInterval(heartbeat);
     allMatches.forEach(m => {
       clearTimeout(m.timer);
       clearTimeout(m.dropTimer);

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startServer } from '../index.js';
 
-const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3 };
+const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3, pingMs: 100 };
 
-function client(url, id, name, v = 'test') {
-  const ws = new WebSocket(url);
+function client(url, id, name, v = 'test', wsOptions = {}) {
+  const ws = new WebSocket(url, wsOptions);
   const inbox = [];
   const waiters = [];
   ws.on('message', raw => {
@@ -23,16 +23,33 @@ function client(url, id, name, v = 'test') {
       if (i >= 0) {
         return resolve(inbox.splice(i, 1)[0]);
       }
-      waiters.push({ t, resolve });
-      setTimeout(() => reject(new Error(`${name}: no "${t}" message`)), 2000);
+      const timer = setTimeout(() => reject(new Error(`${name}: no "${t}" message`)), 2000);
+      waiters.push({
+        t,
+        resolve: m => {
+          clearTimeout(timer);
+          resolve(m);
+        },
+      });
     });
   const send = m => ws.send(JSON.stringify(m));
   const open = new Promise(r => ws.on('open', r)).then(() => send({ t: 'hello', id, name, v }));
-  return { ws, next, send, open, inbox };
+  const closed = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${name}: socket not closed`)), 2000);
+    ws.on('close', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  closed.catch(() => {}); // only awaited by some cases
+  return { ws, next, send, open, closed, inbox };
 }
 
 const TEAM = [['salameche', 0, 0, 0, 0]];
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const lastLobby = cl => cl.inbox.filter(m => m.t === 'lobby').pop();
+// Public id of a player as `viewer` sees it in the lobby.
+const pidOf = (viewer, name) => lastLobby(viewer).players.find(p => p.name === name).id;
 
 const server = await startServer({ port: 0, ...T });
 const url = `ws://localhost:${server.port}`;
@@ -43,32 +60,85 @@ const b = client(url, 'bbbbbb', 'Bob');
 const c = client(url, 'cccccc', 'Carl', 'other');
 await Promise.all([a.open, b.open, c.open]);
 await wait(50);
-const lastLobby = cl => cl.inbox.filter(m => m.t === 'lobby').pop();
 assert.deepEqual(
   lastLobby(a).players.map(p => p.name),
   ['Bob']
 );
 assert.deepEqual(lastLobby(c).players, []);
 
-// challenge expires
+// the lobby shows public ids only, and a private id cannot be used as a target
+const A = pidOf(b, 'Alice');
+const B = pidOf(a, 'Bob');
+assert.notEqual(A, 'aaaaaa');
+assert.notEqual(B, 'bbbbbb');
 a.send({ t: 'challenge', to: 'bbbbbb', team: TEAM });
-assert.equal((await b.next('challenged')).name, 'Alice');
-assert.equal((await a.next('challengeEnd')).reason, 'expired');
+assert.equal((await a.next('error')).msg, 'Ce dresseur n’est plus disponible.');
 
-// declined
-a.send({ t: 'challenge', to: 'bbbbbb', team: TEAM });
+// an oversized frame closes that socket without taking the server down
+const big = client(url, 'dddddd', 'Dan');
+await big.open;
+big.ws.send('x'.repeat((1 << 20) + 16));
+await big.closed;
+const late = client(url, 'eeeeee', 'Eve');
+await late.open;
+assert.ok((await late.next('lobby')).players.some(p => p.name === 'Alice'));
+late.ws.close();
+await late.closed;
+
+// challenge expires
+a.send({ t: 'challenge', to: B, team: TEAM });
+const ch = await b.next('challenged');
+assert.equal(ch.name, 'Alice');
+assert.equal(ch.from, A);
+assert.equal((await a.next('challengeEnd')).reason, 'expired');
+assert.equal((await b.next('challengeEnd')).reason, 'cancelled');
+
+// declined; a second challenge while one is pending is refused with the challenger's message
+a.send({ t: 'challenge', to: B, team: TEAM });
 await b.next('challenged');
-b.send({ t: 'answer', from: 'aaaaaa', ok: false });
+a.send({ t: 'challenge', to: B, team: TEAM });
+assert.equal((await a.next('error')).msg, 'Vous avez déjà un défi en attente.');
+b.send({ t: 'answer', from: A, ok: false });
 assert.equal((await a.next('challengeEnd')).reason, 'declined');
+assert.equal((await b.next('challengeEnd')).reason, 'declined');
+
+// a challenger who disconnects does not leave a ghost challenge
+const d = client(url, 'dddddd', 'Dan');
+await d.open;
+await wait(50);
+d.send({ t: 'challenge', to: pidOf(d, 'Bob'), team: TEAM });
+await b.next('challenged');
+d.ws.close();
+assert.equal((await b.next('challengeEnd')).reason, 'gone');
+
+// a second hello with another id on the same socket replaces the first player
+const f = client(url, 'ffffff', 'Fay');
+await f.open;
+f.send({ t: 'hello', id: 'gggggg', name: 'Gus', v: 'test' });
+await wait(50);
+const names = lastLobby(a).players.map(p => p.name);
+assert.ok(names.includes('Gus') && !names.includes('Fay'));
+f.ws.close();
+await f.closed;
+
+// crossing challenges: A → B and E → A; when B accepts, E's challenge ends
+const e = client(url, 'eeeeee', 'Eve');
+await e.open;
+await wait(50);
+a.send({ t: 'challenge', to: B, team: TEAM });
+await b.next('challenged');
+e.send({ t: 'challenge', to: pidOf(e, 'Alice'), team: TEAM });
+await a.next('challenged');
 
 // accepted: both get start with opposite seats and both teams
-a.send({ t: 'challenge', to: 'bbbbbb', team: TEAM });
-await b.next('challenged');
-b.send({ t: 'answer', from: 'aaaaaa', ok: true, team: TEAM });
+b.send({ t: 'answer', from: A, ok: true, team: TEAM });
 const [sa, sb] = await Promise.all([a.next('start'), b.next('start')]);
+assert.equal((await e.next('challengeEnd')).reason, 'gone');
+assert.equal((await a.next('challengeEnd')).reason, 'gone');
 assert.equal(sa.me + sb.me, 3);
 assert.equal(sa.teams.length, 2);
 const [p1, p2] = sa.me === 1 ? [a, b] : [b, a];
+const p2Id = p2 === a ? 'aaaaaa' : 'bbbbbb';
 await Promise.all([p1.next('clock'), p2.next('clock')]);
 
 // a turn is relayed; out-of-order turns are refused
@@ -85,17 +155,26 @@ assert.equal((await p2.next('clock')).j, 2);
 
 // timeout goes to the active player
 await p2.next('timeout');
+p2.send({ t: 'turn', n: 1, steps: [], state: { x: 2 }, final: false });
+assert.deepEqual((await p1.next('turn')).state, { x: 2 });
 
-// disconnect then reconnect within the delay: resume with the last state
+// disconnect: the match pauses and the connected player cannot play meanwhile
 p2.ws.close();
 assert.ok((await p1.next('paused')).ms > 0);
-const p2b = client(url, p2 === a ? 'aaaaaa' : 'bbbbbb', 'Again');
+p1.send({ t: 'turn', n: 2, steps: [], state: { x: 3 }, final: false });
+await wait(50);
+
+// reconnect within the delay: resume with the last accepted state
+const p2b = client(url, p2Id, 'Again');
 await p2b.open;
 await p2b.next('start');
 const r = await p2b.next('resume');
-assert.deepEqual(r.state, { x: 1 });
-assert.equal(r.j, 2);
+assert.deepEqual(r.state, { x: 2 });
+assert.equal(r.n, 2);
+assert.equal(r.j, 1);
 await p1.next('resumed');
+p1.send({ t: 'turn', n: 2, steps: [], state: { x: 3 }, final: false });
+assert.deepEqual((await p2b.next('turn')).state, { x: 3 });
 
 // forfeit ends the match for both
 p2b.send({ t: 'forfeit' });
@@ -104,15 +183,21 @@ assert.equal(o1.winner, 1);
 assert.equal(o2.reason, 'forfeit');
 
 // disconnect without coming back: the other player wins
-p1.send({ t: 'challenge', to: p2 === a ? 'aaaaaa' : 'bbbbbb', team: TEAM });
-await p2b.next('challenged');
-p2b.send({ t: 'answer', from: p1 === a ? 'aaaaaa' : 'bbbbbb', ok: true, team: TEAM });
+await wait(50);
+p1.send({ t: 'challenge', to: pidOf(p1, 'Again'), team: TEAM });
+const ch2 = await p2b.next('challenged');
+p2b.send({ t: 'answer', from: ch2.from, ok: true, team: TEAM });
 const s2 = await p1.next('start');
 p2b.ws.close();
 const o3 = await p1.next('over');
 assert.equal(o3.reason, 'disconnect');
 assert.equal(o3.winner, s2.me);
 
-[a, b, c, p2b].forEach(x => x.ws.close());
+// heartbeat: a socket that never answers pings is terminated
+const mute = client(url, 'hhhhhh', 'Mute', 'test', { autoPong: false });
+await mute.open;
+await mute.closed;
+
+[a, b, c, d, e, p2b].forEach(x => x.ws.close());
 await server.close();
 console.warn('smoke: ok');
