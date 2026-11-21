@@ -2,7 +2,7 @@ import { GYMS } from '../data/game-data.js';
 import { POKEMON, SCENARIOS } from '../pokemon/pokemon.js';
 import { CAMP_START, PROFILE, defProfile, isCamp } from '../state/game-state.js';
 import { ARENAS, BADGES, TERR } from '../modes/gyms.js';
-import { $, reducedMotion, writeLS, typeGlyphPath, medal, typeColor, toast } from '../core/utils.js';
+import { $, reducedMotion, readLS, writeLS, typeGlyphPath, medal, typeColor, toast } from '../core/utils.js';
 import { goTo } from '../core/navigation.js';
 import { encounter } from './home-route.js';
 import { badgeSvg } from '../modes/league.js';
@@ -167,6 +167,11 @@ export function professorMsg() {
   }
   return 'Choisissez votre prochain combat.';
 }
+
+// The professor's line on Home can be dismissed; it comes back once the message changes.
+const PROFESSOR_LINE_KEY = 'res-prof-line';
+
+export const professorDismissed = () => readLS(PROFESSOR_LINE_KEY, '') === professorMsg();
 
 export function goalChips(S) {
   return `<span>N.${S.lv}</span><span>${S.lim} manches</span><span>${S.time === 'nuit' ? 'Nuit' : 'Jour'}</span>${S.foes ? `<span>${S.foes.length} adversaire${S.foes.length > 1 ? 's' : ''}</span>` : ''}`;
@@ -504,6 +509,26 @@ export function init() {
     TIPSEEN[b.dataset.tipok] = 1;
     writeLS('res-tips', TIPSEEN);
     hideTip(b.dataset.tipok);
+  });
+
+  // Home professor line: a tap on the bubble dismisses it, unless that tap only finished the letter-by-letter text
+  let professorTyping = false;
+  document.addEventListener(
+    'pointerdown',
+    e => {
+      professorTyping = !!(e.target.closest && e.target.closest('.home-hero-professor .is-typing'));
+    },
+    true
+  );
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-prof-dismiss]');
+    const finishedTyping = professorTyping && !e.target.closest('button');
+    professorTyping = false;
+    if (!b || finishedTyping) {
+      return;
+    }
+    writeLS(PROFESSOR_LINE_KEY, professorMsg());
+    refreshHome();
   });
 
   /* result: the badge box now lives in the Gyms tab ("Voir les arènes" (See the gyms), Result.jsx) */

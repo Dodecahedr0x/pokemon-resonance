@@ -1,7 +1,14 @@
 import { Html, parseStyle } from '../../lib/html.jsx';
 import { typeColor } from '../../engine/core/utils.js';
 import { squad } from '../../engine/team/team.js';
-import { PROF_AV, emblem, goalChips, goalInfo, professorMsg } from '../../engine/world/home-journey.js';
+import {
+  PROF_AV,
+  emblem,
+  goalChips,
+  goalInfo,
+  professorDismissed,
+  professorMsg,
+} from '../../engine/world/home-journey.js';
 import { pokemonArtUrl } from '../../engine/assets/images.js';
 import { shinyStyle } from '../../engine/pokemon/shiny.js';
 import { heroView } from '../../engine/world/living-home.js';
@@ -114,13 +121,26 @@ export default function Hero({ on }) {
           </Button>
         </div>
         {'\n  '}
-        <div className="home-hero-professor">
-          <Html html={PROF_AV} />
-          <p>
-            <span className="dialogue-speaker">Prof. Sorbier</span>
-            <Html html={professorMsg()} />
-          </p>
-        </div>
+        {!professorDismissed() && (
+          <div className="home-hero-professor" data-prof-dismiss="">
+            <Html html={PROF_AV} />
+            <p>
+              <span className="dialogue-speaker">Prof. Sorbier</span>
+              <Html html={professorMsg()} />
+            </p>
+            <Button
+              size="small"
+              variant="ghost"
+              className="home-hero-professor-close"
+              aria-label="Fermer le message du Professeur"
+              data-prof-dismiss=""
+            >
+              <svg aria-hidden="true">
+                <use href="#i-x" />
+              </svg>
+            </Button>
+          </div>
+        )}
       </div>
       {W && <span className="home-hero-forecast">{W.txt}</span>}
     </div>
