@@ -25,6 +25,7 @@ import { currentScreen, goTo } from '../core/navigation.js';
 import { readLS, toast, wait, writeLS } from '../core/utils.js';
 import { vibrate } from '../audio/sound-effects.js';
 import { SCREEN_STATE } from '../ui/screen-state.js';
+import { NEWS_ENTRIES } from '../ui/whats-new.js';
 import { refreshBattle } from '../../screens/combat/battle/battleStore.js';
 import { CAMP_TABS, renderCampPage } from './camp-challenges.js';
 import { duelPassTurn, duelScene, ofName } from './duel.js';
@@ -669,6 +670,21 @@ export function init() {
   if (!CAMP_TABS.some(x => x[0] === 'online')) {
     CAMP_TABS.push(['online', 'En ligne']);
   }
+  // « Nouveau » card on Home: opens Camp › En ligne
+  NEWS_ENTRIES.unshift([
+    'i-team',
+    'Combats en ligne',
+    'Affrontez d’autres dresseurs connectés avec votre équipe actuelle : Camp › En ligne, touchez « Défier ».',
+    'online',
+  ]);
+  NEWS_ENTRIES.splice(8);
+  document.addEventListener('click', e => {
+    if (!e.target.closest('[data-news="online"]')) {
+      return;
+    }
+    SCREEN_STATE.campTab = 'online';
+    goTo('camp');
+  });
   HOOKS.combat.push(onCombat);
   HOOKS.event.push(onEvent);
   HOOKS.undo.push(onUndo);
