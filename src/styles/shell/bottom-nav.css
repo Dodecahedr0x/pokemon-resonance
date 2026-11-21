@@ -17,7 +17,8 @@ body {
 }
 @media (max-width: 999px) {
   .bottom-nav {
-    display: grid;
+    display: flex;
+    justify-content: space-around;
     position: fixed;
     bottom: 0;
     z-index: 45;
