@@ -25,6 +25,7 @@
    battleEnd()               finish(): after
    journal(ev)               after reading the events of an action
    action(uid)               after the action of Pokémon uid
+   event(ev)                 playEvent(): an action's events, after the state changed, before they play
    beforeBoard()             buildBoard(): before building the board
    boardBuilt()              buildBoard(): after
    boardRendered()           renderBoard(): after
@@ -63,6 +64,7 @@ export const HOOKS = {
   battleEnd: [],
   journal: [],
   action: [],
+  event: [],
   beforeBoard: [],
   boardBuilt: [],
   boardRendered: [],
