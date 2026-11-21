@@ -183,6 +183,7 @@
 @import '../screens/camp/camp.css' layer(screens);
 @import '../screens/camp/camp-base.css' layer(screens);
 @import '../screens/camp/camp-duel.css' layer(screens);
+@import '../screens/camp/camp-online.css' layer(screens);
 @import '../screens/camp/camp-echo.css' layer(screens);
 @import '../screens/camp/camp-modes.css' layer(screens);
 @import '../screens/overlays/typed-dialogue.css' layer(screens);
