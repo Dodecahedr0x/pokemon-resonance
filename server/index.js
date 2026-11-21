@@ -11,7 +11,13 @@ export function startServer({ port = Number(process.env.PORT) || 8790, ...timers
   });
   const wss = new WebSocketServer({ server: http, maxPayload: 1 << 20 });
   const lobby = createLobby(timers);
-  wss.on('connection', ws => lobby.connect(ws));
+  // Render's proxy puts the client's address first in x-forwarded-for.
+  wss.on('connection', (ws, req) => {
+    const fwd = String(req.headers['x-forwarded-for'] || '')
+      .split(',')[0]
+      .trim();
+    lobby.connect(ws, fwd || req.socket.remoteAddress || '');
+  });
   return new Promise(resolve => {
     http.listen(port, () =>
       resolve({

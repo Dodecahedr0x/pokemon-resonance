@@ -31,6 +31,24 @@ const BOOLEAN = new Set([
   'autofocus',
   'readonly',
 ]);
+// Defence in depth: no engine fragment needs these, and text from elsewhere (an online opponent) must never run.
+const DROPPED_ELEMENTS = new Set([
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'meta',
+  'style',
+  'link',
+  'base',
+  'form',
+  'frame',
+  'frameset',
+]);
+const DROPPED_ATTRIBUTES = new Set(['srcdoc', 'formaction']);
+const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href']);
+// checked on the printable ASCII only: browsers skip spaces and control characters inside a URL scheme
+const UNSAFE_URL = /^(javascript:|data:text\/html)/i;
 const camel = s => s.replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
 
 export function parseStyle(css) {
@@ -61,13 +79,18 @@ function convert(node, key) {
   if (node.nodeType === 3) {
     return node.nodeValue;
   }
-  if (node.nodeType !== 1) {
+  if (node.nodeType !== 1 || DROPPED_ELEMENTS.has(node.localName)) {
     return null;
   }
   const svg = node.namespaceURI === 'http://www.w3.org/2000/svg';
   const props = { key };
   for (const { name, value } of node.attributes) {
-    if (name === 'style') {
+    if (
+      DROPPED_ATTRIBUTES.has(name) ||
+      (URL_ATTRIBUTES.has(name) && UNSAFE_URL.test(value.replace(/[^\x21-\x7e]/g, '')))
+    ) {
+      continue;
+    } else if (name === 'style') {
       props.style = parseStyle(value);
     } else if (name.startsWith('on')) {
       if (name === 'onerror' && node.localName === 'img') {

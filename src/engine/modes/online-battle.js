@@ -40,7 +40,7 @@ export const ONLINE = {
   outgoing: null, // { to, name }
   match: null, // { id, me, names }
   clock: null, // { j, end }
-  paused: null, // { end }
+  paused: null, // { end, s }
 };
 
 let socket = null,
@@ -57,6 +57,7 @@ let socket = null,
   helloPending = false, // reconnected during a match: neither `start` nor `over` came yet
   leftMatch = null, // match left (result closed) while its last turn or forfeit was still unsent
   challengeSentAt = 0,
+  answeringTimeout = false, // the turn being passed answers the server's `timeout` (it keeps the count)
   privateId = '';
 
 // Above this many bytes, a turn drops its intermediate states (the server refuses frames over 1 MiB).
@@ -90,7 +91,7 @@ function playerId() {
 
 const opponentName = () => (ONLINE.match ? ONLINE.match.names[2 - ONLINE.match.me] : '');
 /** The opponent's name during an online battle, or '' (battle panel). */
-export const onlineOpponent = () => (battle && battle.online ? opponentName() : '');
+export const onlineOpponent = () => (onlineWaiting() ? opponentName() : '');
 
 function refresh() {
   if (SCREEN_STATE.campTab === 'online') {
@@ -199,7 +200,52 @@ function queue(f, m) {
     });
 }
 
+/* ---------- what the other phone sends is data, never markup ---------- */
+
+const CLEAN_DEPTH = 24;
+
+/** A copy with no `<` or `>` in any string or key (the log and the board render engine HTML), depth capped. */
+function clean(x, depth = 0) {
+  if (typeof x === 'string') {
+    return x.replace(/[<>]/g, '');
+  }
+  if (typeof x === 'number' || typeof x === 'boolean' || x === null) {
+    return x;
+  }
+  if (typeof x !== 'object' || depth > CLEAN_DEPTH) {
+    return null;
+  }
+  if (Array.isArray(x)) {
+    return x.map(v => clean(v, depth + 1));
+  }
+  const o = {};
+  for (const k of Object.keys(x)) {
+    if (k !== '__proto__') {
+      o[k.replace(/[<>]/g, '')] = clean(x[k], depth + 1);
+    }
+  }
+  return o;
+}
+
+const cleanEvents = ev =>
+  Array.isArray(ev) ? ev.filter(e => e && typeof e === 'object' && typeof e.e === 'string').map(e => clean(e)) : [];
+
+/** turn / resume / over: their states and events, cleaned before anything reads them. */
+function cleanMatchMessage(m) {
+  const out = { ...m, state: clean(m.state) };
+  if (m.t === 'turn') {
+    out.steps = (Array.isArray(m.steps) ? m.steps : []).map(st => ({
+      s: st && st.s ? clean(st.s) : null,
+      ev: cleanEvents(st && st.ev),
+    }));
+  }
+  return out;
+}
+
 function onMessage(m) {
+  if (m.t === 'turn' || m.t === 'resume' || m.t === 'over') {
+    m = cleanMatchMessage(m);
+  }
   if (m.t === 'start' || m.t === 'over') {
     helloPending = false;
   }
@@ -245,7 +291,7 @@ function onMessage(m) {
     ONLINE.paused = { end: Date.now() + m.ms, s: Math.round(m.ms / 1000) };
     ONLINE.clock = null;
     if (battle && battle.online && !battle.over) {
-      toast(`${opponentName()} s’est déconnecté : il a ${ONLINE.paused.s} secondes pour revenir.`);
+      toast(`${opponentName()} a perdu la connexion : retour possible pendant ${ONLINE.paused.s} secondes.`);
     }
   } else if (m.t === 'resumed') {
     ONLINE.paused = null;
@@ -392,7 +438,8 @@ function onUndo(U) {
 }
 
 function sendTurn(final) {
-  const msg = { t: 'turn', n: turnNo, steps, state: snapshot(), final };
+  const msg = { t: 'turn', n: turnNo, steps, state: snapshot(), final, timeout: answeringTimeout };
+  answeringTimeout = false;
   if (new TextEncoder().encode(JSON.stringify(msg)).length > TURN_MAX_BYTES) {
     msg.steps = steps.map(st => ({ ev: st.ev })); // the other phone plays the events on its current board
   }
@@ -425,6 +472,7 @@ function startMyTurn() {
   }
   recording = true;
   steps = [];
+  answeringTimeout = false;
   ui.busy = false;
   autoSel();
   renderAll();
@@ -432,8 +480,17 @@ function startMyTurn() {
   vibrate(30);
 }
 
+/** Takes on a state received from the other phone; its display texts come from this phone's data. */
 function adopt(state) {
   __set_battle(state);
+  state.units.forEach(u => {
+    if (u && POKEMON[u.id]) {
+      u.n = POKEMON[u.id].n;
+    }
+  });
+  if (ONLINE.match && state.duel433) {
+    state.duel433.names = ONLINE.match.names.slice(0, 2); // cleaned by the server
+  }
   Object.assign(ui, { sel: null, selE: null, mode: null, mi: null, pk: null, pv: null, undo: null, tile: null });
   ui.busy = true;
 }
@@ -446,7 +503,7 @@ async function showTurn(m) {
     if (!ONLINE.match || !battle || battle.over) {
       return;
     }
-    if (st.s) {
+    if (validState(st.s)) {
       adopt(st.s);
       renderAll();
     }
@@ -455,6 +512,9 @@ async function showTurn(m) {
   }
   if (!ONLINE.match || !battle || battle.over) {
     return;
+  }
+  if (!validState(m.state)) {
+    throw new Error('online turn without a readable state'); // logged by queue()
   }
   adopt(m.state);
   buildBoard();
@@ -525,6 +585,7 @@ async function onTimeout() {
   }
   if (myTurn() && recording && !ui.busy) {
     toast('Temps écoulé : le tour passe.');
+    answeringTimeout = true;
     duelPassTurn();
   }
 }
@@ -656,7 +717,7 @@ export function onlineFooter() {
   if (ONLINE.paused) {
     return {
       button: 'En attente…',
-      phase: `${other} s’est déconnecté. Il a ${ONLINE.paused.s} secondes pour revenir.`,
+      phase: `${other} a perdu la connexion. En attente de son retour…`,
     };
   }
   if (!myTurn()) {

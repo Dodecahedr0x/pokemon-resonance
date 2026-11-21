@@ -5,6 +5,9 @@ const ID_RE = /^[a-z0-9]{6,24}$/;
 const TERRAINS = ['arene', 'gue', 'roche', 'herbes', 'stade'];
 const RATE_PER_SECOND = 20;
 const MIN_RESUME_MS = 10000;
+// A turn this soon after its deadline was already on its way: it is not an answer to the timeout.
+const LATE_TURN_GRACE_MS = 2000;
+const FULL = 'Le salon est plein, réessayez plus tard.';
 
 const cleanName = s =>
   String(s == null ? '' : s)
@@ -35,6 +38,8 @@ export function createLobby(options = {}) {
     maxTimeouts: 3,
     pingMs: 25000,
     missedOverMs: 600000,
+    maxPerIp: 4,
+    maxPlayers: 300,
     ...options,
   };
   // The hello id is private (it proves who reconnects); other clients only ever see the public pid.
@@ -43,6 +48,7 @@ export function createLobby(options = {}) {
   const sockets = new Set();
   let nextMatch = 1;
   const allMatches = new Set();
+  const perIp = new Map(); // client address → open sockets
   // A match that ended while a player was away: their `over`, kept for their next hello (by private id).
   const missedOver = new Map(); // id → { msg, timer }
 
@@ -119,6 +125,7 @@ export function createLobby(options = {}) {
       return;
     }
     m.timedOut = j; // the turn this seat sends next answers the timeout: it does not reset the count
+    m.timedOutAt = Date.now();
     send(bySeat(m, j), { t: 'timeout' });
     startClock(m); // fallback if the phone never answers
   }
@@ -151,6 +158,7 @@ export function createLobby(options = {}) {
       state: null,
       timeouts: [0, 0],
       timedOut: 0, // seat whose turn timed out, until it sends that turn
+      timedOutAt: 0,
       timer: null,
       dropTimer: null,
       dropped: null, // private id of the player the match is waiting for
@@ -204,10 +212,12 @@ export function createLobby(options = {}) {
     }
     m.n++;
     m.state = msg.state ?? null;
-    if (m.timedOut === m.j) {
-      m.timedOut = 0;
-    } else {
-      m.timeouts[m.j - 1] = 0; // a turn played in time
+    // An answer to `timeout` (flagged by the phone, or arriving well after it) keeps the count; a turn that was
+    // already on its way when the clock ran out is a turn played in time.
+    const answered = m.timedOut === m.j && (msg.timeout === true || Date.now() - m.timedOutAt >= LATE_TURN_GRACE_MS);
+    m.timedOut = 0;
+    if (!answered) {
+      m.timeouts[m.j - 1] = 0;
     }
     send(bySeat(m, 3 - m.j), { t: 'turn', n: msg.n, steps: msg.steps, state: m.state, final: !!msg.final });
     if (msg.final) {
@@ -328,9 +338,31 @@ export function createLobby(options = {}) {
     broadcastLobby();
   }
 
-  function connect(ws) {
+  /** Refuses a socket with the « salon plein » message. */
+  function refuse(ws) {
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify({ t: 'error', msg: FULL }));
+    }
+    ws.close(1013, 'full');
+  }
+
+  function connect(ws, ip = '') {
     // Oversized or malformed frames emit 'error' (then 'close'); without a listener they would crash the process.
     ws.on('error', () => {});
+    const open = perIp.get(ip) || 0;
+    if (open >= T.maxPerIp) {
+      refuse(ws);
+      return;
+    }
+    perIp.set(ip, open + 1);
+    ws.on('close', () => {
+      const n = (perIp.get(ip) || 1) - 1;
+      if (n > 0) {
+        perIp.set(ip, n);
+      } else {
+        perIp.delete(ip);
+      }
+    });
     sockets.add(ws);
     ws.isAlive = true;
     ws.on('pong', () => {
@@ -366,6 +398,11 @@ export function createLobby(options = {}) {
         if (!valid) {
           me = null;
           ws.close(1008, 'id');
+          return;
+        }
+        if (!players.has(msg.id) && players.size >= T.maxPlayers) {
+          me = null;
+          refuse(ws);
           return;
         }
         me = hello(ws, msg);

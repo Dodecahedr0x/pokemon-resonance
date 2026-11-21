@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startServer } from '../index.js';
 
-const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3, pingMs: 100 };
+const T = { turnMs: 300, reconnectMs: 300, challengeMs: 300, maxTimeouts: 3, pingMs: 100, maxPerIp: 100 };
 
 function client(url, id, name, v = 'test', wsOptions = {}) {
   const ws = new WebSocket(url, wsOptions);
@@ -232,7 +232,7 @@ let turnN = 0;
 [xan, yul].forEach(cl =>
   cl.ws.on('message', raw => {
     if (JSON.parse(raw).t === 'timeout') {
-      cl.send({ t: 'turn', n: turnN++, steps: [], state: null, final: false });
+      cl.send({ t: 'turn', n: turnN++, steps: [], state: null, final: false, timeout: true });
     }
   })
 );
@@ -249,4 +249,34 @@ await mute.closed;
 
 [a, b, c, d, e, p2b].forEach(x => x.ws.close());
 await server.close();
+
+// limits: sockets per client address, then players in the lobby
+const FULL = 'Le salon est plein, réessayez plus tard.';
+const small = await startServer({ port: 0, ...T, maxPerIp: 2, maxPlayers: 300 });
+const smallUrl = `ws://localhost:${small.port}`;
+const ip1 = client(smallUrl, 'iiiiii', 'Ivy');
+const ip2 = client(smallUrl, 'jjjjjj', 'Jon');
+await Promise.all([ip1.open, ip2.open]);
+const ip3 = client(smallUrl, 'kkkkkk', 'Kim');
+assert.equal((await ip3.next('error')).msg, FULL);
+await ip3.closed;
+ip1.ws.close();
+await ip1.closed;
+await wait(50);
+const ip4 = client(smallUrl, 'llllll', 'Lea'); // a slot freed by a closed socket is usable again
+await ip4.open;
+assert.ok(await ip4.next('lobby'));
+[ip2, ip4].forEach(x => x.ws.close());
+await small.close();
+
+const tiny = await startServer({ port: 0, ...T, maxPlayers: 1 });
+const tinyUrl = `ws://localhost:${tiny.port}`;
+const only = client(tinyUrl, 'mmmmmm', 'Max');
+await only.open;
+await only.next('lobby');
+const extra = client(tinyUrl, 'nnnnnn', 'Ned');
+assert.equal((await extra.next('error')).msg, FULL);
+await extra.closed;
+only.ws.close();
+await tiny.close();
 console.warn('smoke: ok');
