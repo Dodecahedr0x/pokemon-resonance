@@ -12,12 +12,11 @@ services:
     envVars:
       - key: NODE_VERSION
         value: '22'
-      # Adresse du serveur des combats en ligne, lue par Vite au moment du build.
+      # Adresse publique du serveur des combats en ligne, lue par Vite au moment du build.
+      # (fromService › host donnerait l'adresse du réseau privé, injoignable depuis un téléphone.)
+      # À vérifier après la création du service : Render peut ajouter un suffixe au nom.
       - key: VITE_ONLINE_HOST
-        fromService:
-          type: web
-          name: pokemon-resonance-online
-          property: host
+        value: pokemon-resonance-online.onrender.com
     headers:
       # Fichiers fingerprintés par Vite : mis en cache longtemps.
       - path: /assets/*
