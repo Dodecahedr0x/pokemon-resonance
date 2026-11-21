@@ -169,7 +169,8 @@ const write = (e, box) => {
       return;
     }
     j.last = now;
-    const k2 = Math.min(spans.length, Math.floor((now - j.t0) / j.ms) + 1);
+    // A frame's timestamp can predate t0 (busy phone at startup): never count a negative elapsed time.
+    const k2 = Math.min(spans.length, Math.floor(Math.max(0, now - j.t0) / j.ms) + 1);
     for (let i = j.k; i < k2; i++) {
       spans[i].classList.add('is-shown');
     }
