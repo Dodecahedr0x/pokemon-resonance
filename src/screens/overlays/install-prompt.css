@@ -1,0 +1,84 @@
+/* Overlays › the window suggesting to install the game on the home screen (InstallPrompt.jsx): a bottom sheet
+   on phones, above every other overlay (including the Professor's welcome). */
+
+.install-prompt {
+  position: fixed;
+  inset: 0;
+  z-index: 410;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  padding: var(--space-lg) max(var(--space-lg), env(safe-area-inset-right, 0px))
+    max(var(--space-lg), env(safe-area-inset-bottom, 0px)) max(var(--space-lg), env(safe-area-inset-left, 0px));
+}
+.install-prompt-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 10, 0.72);
+  animation: fade 0.3s ease both;
+}
+.install-prompt-card {
+  position: relative;
+  width: min(440px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-2xl) var(--space-xl) var(--space-xl);
+  border-radius: var(--radius-card-large);
+  background: var(--surface-plate);
+  border: 1px solid var(--color-line-plate);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+  animation: install-prompt-in 0.4s var(--ease-out) both;
+}
+.install-prompt-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+}
+.install-prompt-card .kicker,
+.install-prompt-card .section-title {
+  margin: 0;
+}
+.install-prompt-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-pale);
+}
+.install-prompt-steps {
+  display: grid;
+  gap: var(--space-xs);
+  width: 100%;
+  margin: var(--space-2xs) 0 0;
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-3xl);
+  border-radius: var(--radius-card);
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-text-bright);
+}
+.install-prompt-share {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+  color: var(--color-focus);
+}
+.install-prompt-actions {
+  display: grid;
+  gap: var(--space-sm);
+  width: 100%;
+  margin-top: var(--space-sm);
+}
+.install-prompt-actions .button {
+  min-height: 44px;
+}
+
+@keyframes install-prompt-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}

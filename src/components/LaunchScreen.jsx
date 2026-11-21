@@ -51,6 +51,7 @@ export default function LaunchScreen() {
     }
     closeSplash();
     document.body.classList.remove('resonance-launching');
+    document.dispatchEvent(new Event('launch-closed'));
     setPhase('leaving');
   };
 

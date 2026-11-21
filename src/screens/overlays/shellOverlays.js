@@ -85,3 +85,17 @@ export function hideTooltip() {
     tipS.set({ tip: null });
   }
 }
+
+/* ---------- install the game on the home screen (#install-prompt) ----------
+   mode: 'native' (the browser installs it), 'ios' (Share → home screen) or 'other' (browser menu). */
+const installS = makeStore({ open: false, mode: 'other' });
+export const useInstallPrompt = installS.use;
+export const getInstallPrompt = installS.get;
+export function openInstallPrompt(mode) {
+  installS.set({ open: true, mode });
+}
+export function closeInstallPrompt() {
+  if (installS.get().open) {
+    installS.set({ open: false });
+  }
+}

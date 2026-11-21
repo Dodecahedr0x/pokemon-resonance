@@ -89,6 +89,7 @@
 @import '../screens/overlays/starter.css' layer(screens);
 @import '../screens/overlays/tower.css' layer(screens);
 @import '../screens/overlays/coach.css' layer(screens);
+@import '../screens/overlays/install-prompt.css' layer(screens);
 @import '../screens/settings/settings.css' layer(screens);
 @import '../screens/settings/settings-pickers.css' layer(screens);
 @import '../screens/dex/dex.css' layer(screens);

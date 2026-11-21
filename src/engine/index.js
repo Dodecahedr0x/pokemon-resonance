@@ -165,6 +165,7 @@ import { init as uiDialogues } from './ui/dialogues.js';
 import { init as worldMapFluidity } from './world/map-fluidity.js';
 import { init as coreStartup } from './core/startup.js';
 import { init as combatPaintedBoard } from './combat/painted-board.js';
+import { init as uiInstallPrompt } from './ui/install-prompt.js';
 
 const STARTUP = [
   combatTurnCore,
@@ -330,6 +331,7 @@ const STARTUP = [
   worldMapFluidity,
   coreStartup,
   combatPaintedBoard,
+  uiInstallPrompt,
 ];
 for (const init of STARTUP) {
   init();

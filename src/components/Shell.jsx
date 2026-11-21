@@ -25,6 +25,7 @@ import Intro from '../screens/overlays/Intro.jsx';
 import BattleTip from '../screens/overlays/BattleTip.jsx';
 import Dialogs from '../screens/overlays/Dialogs.jsx';
 import Transients from '../screens/overlays/Transients.jsx';
+import InstallPrompt from '../screens/overlays/InstallPrompt.jsx';
 import { PkBackground } from '../screens/overlays/Effects.jsx';
 import Guard from './Guard.jsx';
 
@@ -185,6 +186,9 @@ export default function Shell() {
       </Guard>
       <Guard>
         <Transients />
+      </Guard>
+      <Guard>
+        <InstallPrompt />
       </Guard>
     </>
   );
