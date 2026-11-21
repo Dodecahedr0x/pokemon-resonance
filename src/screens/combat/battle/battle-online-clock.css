@@ -1,0 +1,42 @@
+/* Battle › online turn clock (Footer.jsx, .battle-online-clock): a thin bar, first row of the footer, that empties
+   over the time left in the turn; on your own turn (.is-mine) it turns red near the end. The footer wraps in every
+   battle layout, so a full-width item sits on its own row. Reduced motion keeps it running
+   (accessibility/reduced-motion.css): it is information, not decoration. */
+
+.battle-online-clock {
+  flex: 0 0 100%;
+  order: -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-track);
+  pointer-events: none;
+}
+
+.battle-online-clock i {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  transform-origin: left;
+  animation: battle-online-clock var(--clock-ms) linear forwards;
+}
+
+.battle-online-clock.is-mine i {
+  animation:
+    battle-online-clock var(--clock-ms) linear forwards,
+    battle-online-clock-late var(--clock-ms) steps(1, end) forwards;
+}
+
+@keyframes battle-online-clock {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* the last 15 % of your own turn */
+@keyframes battle-online-clock-late {
+  85%,
+  to {
+    background: var(--color-negative);
+  }
+}

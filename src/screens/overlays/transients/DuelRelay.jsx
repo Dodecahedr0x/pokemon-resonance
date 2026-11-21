@@ -1,22 +1,27 @@
 import Button from '../../../components/Button.jsx';
+import { battle } from '../../../engine/combat/ui.js';
 // Local duel (#duel433r, v4.33 · 068): relay screen between the two players, or
 // abandon confirmation. The clicks (data-forfeit-dialog) stay in the engine.
+// Online battles reuse the abandon confirmation (never the relay), asked of the local player.
 export default function DuelRelay({ d }) {
+  const online = !!(battle && battle.online);
   return (
     <div id="duel433r" className="duel-relay">
       {d.mode === 'abandon' ? (
         <div className={'duel-relay-card dj' + d.j} role="dialog" aria-modal="true" aria-labelledby="forfeit-dialog-t">
-          <p className="kicker">Duel local</p>
+          <p className="kicker">{online ? 'Combat en ligne' : 'Duel local'}</p>
           <h2 className="title" id="forfeit-dialog-t">
-            {d.displayName} abandonne ?
+            {online ? 'Déclarer forfait ?' : `${d.displayName} abandonne ?`}
           </h2>
-          <p className="lead">{d.other} remporte le duel.</p>
+          <p className="lead">
+            {d.other} remporte {online ? 'le combat' : 'le duel'}.
+          </p>
           <div className="duel-relay-actions">
             <Button variant="primary" data-forfeit-dialog="forfait">
               Déclarer forfait
             </Button>
             <Button variant="ghost" data-forfeit-dialog="non">
-              Continuer le duel
+              {online ? 'Continuer le combat' : 'Continuer le duel'}
             </Button>
           </div>
         </div>

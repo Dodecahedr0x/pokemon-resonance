@@ -131,6 +131,7 @@
 @import '../screens/combat/battle/evolution-choice.css' layer(screens);
 @import '../screens/combat/battle/battle-layout.css' layer(screens);
 @import '../screens/combat/battle/battle-footer.css' layer(screens);
+@import '../screens/combat/battle/battle-online-clock.css' layer(screens);
 @import '../screens/combat/battle/thumb-reach.css' layer(screens);
 @import '../screens/combat/battle/battle-log.css' layer(screens);
 @import '../screens/combat/battle/tile-info.css' layer(screens);
