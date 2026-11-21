@@ -115,6 +115,7 @@ import { init as teamSynergyFormations } from './team/synergy-formations.js';
 import { init as uiAccessibility } from './ui/accessibility.js';
 import { init as progressionPantheon } from './progression/pantheon.js';
 import { init as modesDuel } from './modes/duel.js';
+import { init as modesOnlineBattle } from './modes/online-battle.js';
 import { init as uiTutorialChapters } from './ui/tutorial-chapters.js';
 import { init as combatCompactBattle } from './combat/compact-battle.js';
 import { init as audioMusic } from './audio/music.js';
@@ -332,6 +333,7 @@ const STARTUP = [
   coreStartup,
   combatPaintedBoard,
   uiInstallPrompt,
+  modesOnlineBattle,
 ];
 for (const init of STARTUP) {
   init();

@@ -56,6 +56,7 @@ import { vigilStrike } from '../combat/intensity.js';
 import { battleDelay } from '../combat/quick-battle.js';
 import { CAMP_TABS, renderCampPage } from './camp-challenges.js';
 import { TUTORIAL_LIST } from '../ui/tutorial-chapters.js';
+import { onlineHandoff, onlineSeat } from './online-battle.js';
 
 let DUEL_STATE, DUEL_CURRENT, STAT_MAX;
 export { DUEL_TERRAINS, DUEL_STATE, STAT_MAX, duelOrder, duelNew, duelStep }; // read by Camp › Duel (src/screens/camp)
@@ -215,7 +216,7 @@ export function duelOpts() {
   };
 }
 
-function duelScene(C) {
+export function duelScene(C) {
   const T = DUEL_TERRAINS[C.terrain] || DUEL_TERRAINS.arene,
     t2 = C.picks[1].slice(0, C.sizeValue);
   return {
@@ -264,11 +265,12 @@ function launchDuel(C) {
 
 /** Outside a duel: go back to the battle list, on the previous choice. */
 function leaveDuel() {
-  const hp = launchDuel.prev;
+  const hp = launchDuel.prev,
+    online = !!(battle && battle.online);
   __set_battle(null);
   __set_selectedScenario(hp && SCENARIOS[hp] && !SCENARIOS[hp].noProgress ? hp : 'gue');
   backToPrep();
-  SCREEN_STATE.campTab = 'duel';
+  SCREEN_STATE.campTab = online ? 'online' : 'duel';
   goTo('camp');
 }
 
@@ -460,6 +462,10 @@ function handoff(j, force) {
   if (!D) {
     return;
   }
+  if (battle.online) {
+    onlineHandoff(j); // online battle: the other phone takes over (modes/online-battle.js)
+    return;
+  }
   if ((isAutomatedRun && !force) || PREFERENCES.handoff === false) {
     turnBanner('Manche ' + battle.round, D.names[j - 1]);
     return;
@@ -538,20 +544,23 @@ export function duelEnd(S, rew) {
         .map(u => ({ id: u.id, d: J0.d[u.uid] || 0, t: J0.t[u.uid] || 0, k: J0.k[u.uid] || 0, ko: u.ko ? 1 : 0 }))
     ),
   };
-  const P0 = (PROFILE.duel433 = PROFILE.duel433 || DUEL_TUTORIAL_0().duel433);
-  P0.n = (P0.n || 0) + 1;
-  P0.h = (P0.h || [])
-    .concat([
-      {
-        d: new Date().toISOString().slice(0, 10),
-        n: D.names.slice(),
-        g,
-        r: S.round,
-        w,
-        t: [1, 2].map(j => S.units.filter(u => u.duelPlayer === j).map(u => u.id)),
-      },
-    ])
-    .slice(-12);
+  if (!S.online) {
+    // online battles record nothing
+    const P0 = (PROFILE.duel433 = PROFILE.duel433 || DUEL_TUTORIAL_0().duel433);
+    P0.n = (P0.n || 0) + 1;
+    P0.h = (P0.h || [])
+      .concat([
+        {
+          d: new Date().toISOString().slice(0, 10),
+          n: D.names.slice(),
+          g,
+          r: S.round,
+          w,
+          t: [1, 2].map(j => S.units.filter(u => u.duelPlayer === j).map(u => u.id)),
+        },
+      ])
+      .slice(-12);
+  }
   return [0, 0];
 }
 
@@ -748,6 +757,7 @@ export function init() {
     S.jit = true;
     S.coop = 0;
     S.noCatch = true;
+    S.online = !!D0.online;
   });
 
   HOOKS.combat.push(onCombat);
@@ -771,9 +781,9 @@ export function init() {
     }
     if (b.dataset.forfeitDialog === 'forfait' && battle && battle.duel433 && !battle.over) {
       shut('duel433r');
-      battle.forfeit = battle.duel433.j;
+      battle.forfeit = (battle.online && onlineSeat()) || battle.duel433.j;
       battle.over = 'win';
-      addLog(`${battle.duel433.names[battle.duel433.j - 1]} déclare forfait.`, 'sys');
+      addLog(`${battle.duel433.names[battle.forfeit - 1]} déclare forfait.`, 'sys');
       finish();
     }
   });
@@ -786,14 +796,14 @@ export function init() {
         return;
       }
       e.stopPropagation();
-      if (ui.busy) {
-        return;
+      if (ui.busy && !battle.online) {
+        return; // online, you can forfeit while the opponent plays
       }
       if (battle.over) {
         return leaveDuel();
       }
       const D = battle.duel433,
-        j = D.j;
+        j = (battle.online && onlineSeat()) || D.j; // online: your own seat
       overlay('duel433r', { mode: 'abandon', j, displayName: D.names[j - 1], other: D.names[2 - j] });
     },
     true
@@ -830,6 +840,10 @@ export function init() {
       }
       e.stopPropagation();
       $('#cbResult').hidden = true;
+      if (battle.online) {
+        leaveDuel(); // back to Camp › En ligne
+        return;
+      }
       if (b.dataset.res === 'again' && DUEL_CURRENT) {
         const C = JSON.parse(JSON.stringify(DUEL_CURRENT));
         C.names.reverse();

@@ -205,6 +205,10 @@ export function cleanProfile(p) {
 }
 
 function battleNow() {
+  if (battle && battle.online) {
+    CLOUD_SAVE.lastBattle = null; // an online battle cannot be resumed alone
+    return null;
+  }
   if (battle && !battle.over) {
     if (battle.phase === 'player' && !ui.busy) {
       CLOUD_SAVE.lastBattle = { sc: battle.sc, state: JSON.parse(JSON.stringify(battle)), log: battleLog.slice(0, 40) };
