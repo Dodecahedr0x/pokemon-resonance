@@ -173,7 +173,7 @@ export function createLobby(options = {}) {
 
   function onTurn(p, msg) {
     const m = p.match;
-    if (!m || m.dropTimer || seatOf(m, p) !== m.j || msg.n !== m.n || !Array.isArray(msg.steps)) {
+    if (!m || seatOf(m, p) !== m.j || msg.n !== m.n || !Array.isArray(msg.steps)) {
       return;
     }
     m.n++;
@@ -185,6 +185,11 @@ export function createLobby(options = {}) {
       return;
     }
     m.j = 3 - m.j;
+    if (m.dropTimer) {
+      // The opponent is reconnecting and is now the active seat: give them a full turn once they are back.
+      m.paused = T.turnMs;
+      return;
+    }
     startClock(m);
   }
 

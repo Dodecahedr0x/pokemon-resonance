@@ -158,23 +158,25 @@ await p2.next('timeout');
 p2.send({ t: 'turn', n: 1, steps: [], state: { x: 2 }, final: false });
 assert.deepEqual((await p1.next('turn')).state, { x: 2 });
 
-// disconnect: the match pauses and the connected player cannot play meanwhile
+// disconnect: the match pauses; a turn sent meanwhile is kept, without starting a clock
 p2.ws.close();
 assert.ok((await p1.next('paused')).ms > 0);
+const clocksBefore = p1.inbox.filter(m => m.t === 'clock').length;
 p1.send({ t: 'turn', n: 2, steps: [], state: { x: 3 }, final: false });
 await wait(50);
+assert.equal(p1.inbox.filter(m => m.t === 'clock').length, clocksBefore);
 
-// reconnect within the delay: resume with the last accepted state
+// reconnect within the delay: resume with the last accepted state, the reconnecting player to play
 const p2b = client(url, p2Id, 'Again');
 await p2b.open;
 await p2b.next('start');
 const r = await p2b.next('resume');
-assert.deepEqual(r.state, { x: 2 });
-assert.equal(r.n, 2);
-assert.equal(r.j, 1);
+assert.deepEqual(r.state, { x: 3 });
+assert.equal(r.n, 3);
+assert.equal(r.j, 2);
 await p1.next('resumed');
-p1.send({ t: 'turn', n: 2, steps: [], state: { x: 3 }, final: false });
-assert.deepEqual((await p2b.next('turn')).state, { x: 3 });
+p2b.send({ t: 'turn', n: 3, steps: [], state: { x: 4 }, final: false });
+assert.deepEqual((await p1.next('turn')).state, { x: 4 });
 
 // forfeit ends the match for both
 p2b.send({ t: 'forfeit' });
