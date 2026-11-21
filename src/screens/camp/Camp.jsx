@@ -10,9 +10,18 @@ import Gyms from './tabs/Gyms.jsx';
 import Mastery from './tabs/Mastery.jsx';
 import Pantheon from './tabs/Pantheon.jsx';
 import Duel from './tabs/Duel.jsx';
+import Online from './tabs/Online.jsx';
 
 import PageHeader from '../../components/PageHeader.jsx';
-const TAB_LIST = { enigmes: Puzzles, echo: Echo, arenes: Gyms, pantheon: Pantheon, duel: Duel, maitrise: Mastery };
+const TAB_LIST = {
+  enigmes: Puzzles,
+  echo: Echo,
+  arenes: Gyms,
+  pantheon: Pantheon,
+  duel: Duel,
+  maitrise: Mastery,
+  online: Online,
+};
 
 // Camp sub-tabs (v4.31): the bar, then the content of the open tab (except « Base »).
 function Tabs({ t }) {

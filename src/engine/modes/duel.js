@@ -56,6 +56,7 @@ import { vigilStrike } from '../combat/intensity.js';
 import { battleDelay } from '../combat/quick-battle.js';
 import { CAMP_TABS, renderCampPage } from './camp-challenges.js';
 import { TUTORIAL_LIST } from '../ui/tutorial-chapters.js';
+import { onlineHandoff, onlineLeave, onlineSeat, onlineWaiting } from './online-battle.js';
 
 let DUEL_STATE, DUEL_CURRENT, STAT_MAX;
 export { DUEL_TERRAINS, DUEL_STATE, STAT_MAX, duelOrder, duelNew, duelStep }; // read by Camp › Duel (src/screens/camp)
@@ -215,7 +216,7 @@ export function duelOpts() {
   };
 }
 
-function duelScene(C) {
+export function duelScene(C) {
   const T = DUEL_TERRAINS[C.terrain] || DUEL_TERRAINS.arene,
     t2 = C.picks[1].slice(0, C.sizeValue);
   return {
@@ -264,11 +265,15 @@ function launchDuel(C) {
 
 /** Outside a duel: go back to the battle list, on the previous choice. */
 function leaveDuel() {
-  const hp = launchDuel.prev;
+  const hp = launchDuel.prev,
+    online = !!(battle && battle.online);
+  if (online) {
+    onlineLeave();
+  }
   __set_battle(null);
   __set_selectedScenario(hp && SCENARIOS[hp] && !SCENARIOS[hp].noProgress ? hp : 'gue');
   backToPrep();
-  SCREEN_STATE.campTab = 'duel';
+  SCREEN_STATE.campTab = online ? 'online' : 'duel';
   goTo('camp');
 }
 
@@ -460,6 +465,10 @@ function handoff(j, force) {
   if (!D) {
     return;
   }
+  if (battle.online) {
+    onlineHandoff(j); // online battle: the other phone takes over (modes/online-battle.js)
+    return;
+  }
   if ((isAutomatedRun && !force) || PREFERENCES.handoff === false) {
     turnBanner('Manche ' + battle.round, D.names[j - 1]);
     return;
@@ -538,27 +547,43 @@ export function duelEnd(S, rew) {
         .map(u => ({ id: u.id, d: J0.d[u.uid] || 0, t: J0.t[u.uid] || 0, k: J0.k[u.uid] || 0, ko: u.ko ? 1 : 0 }))
     ),
   };
-  const P0 = (PROFILE.duel433 = PROFILE.duel433 || DUEL_TUTORIAL_0().duel433);
-  P0.n = (P0.n || 0) + 1;
-  P0.h = (P0.h || [])
-    .concat([
-      {
-        d: new Date().toISOString().slice(0, 10),
-        n: D.names.slice(),
-        g,
-        r: S.round,
-        w,
-        t: [1, 2].map(j => S.units.filter(u => u.duelPlayer === j).map(u => u.id)),
-      },
-    ])
-    .slice(-12);
+  if (!S.online) {
+    // online battles record nothing
+    const P0 = (PROFILE.duel433 = PROFILE.duel433 || DUEL_TUTORIAL_0().duel433);
+    P0.n = (P0.n || 0) + 1;
+    P0.h = (P0.h || [])
+      .concat([
+        {
+          d: new Date().toISOString().slice(0, 10),
+          n: D.names.slice(),
+          g,
+          r: S.round,
+          w,
+          t: [1, 2].map(j => S.units.filter(u => u.duelPlayer === j).map(u => u.id)),
+        },
+      ])
+      .slice(-12);
+  }
   return [0, 0];
 }
+
+/** « de Bob », « d’Alice », « d’Hugo »: the French elision before a vowel or h. */
+export const ofName = n => (/^[aeiouyhàâäéèêëîïôöùûüœæ]/i.test(String(n)) ? 'd’' : 'de ') + n;
+
+// Online battles that ended without a last turn (modes/online-battle.js endBattle)
+const ONLINE_END = {
+  disconnect: n => `${n} s’est déconnecté.`,
+  timeouts: n => `${n} a laissé passer trois tours.`,
+  abandon: () => 'Le combat a été interrompu.',
+};
 
 export function duelUnder(S) {
   const D = S.duel433;
   if (!D) {
     return '';
+  }
+  if (S.online && ONLINE_END[S.onlineEnd]) {
+    return ONLINE_END[S.onlineEnd](escapeHtml(D.names[(S.forfeit || 1) - 1]));
   }
   if (D.w === 'forfait') {
     return `${escapeHtml(D.names[(S.forfeit || 1) - 1])} a déclaré forfait.`;
@@ -567,7 +592,7 @@ export function duelUnder(S) {
     return `Temps écoulé : ${escapeHtml(D.names[0])} garde ${duelHp(S, 1)} % de ses PV, ${escapeHtml(D.names[1])} ${duelHp(S, 2)} %.`;
   }
   return D.g
-    ? `Toute l’équipe de ${escapeHtml(D.names[2 - D.g])} est K.O. en ${S.round} manche${S.round > 1 ? 's' : ''}.`
+    ? `Toute l’équipe ${ofName(escapeHtml(D.names[2 - D.g]))} est K.O. en ${S.round} manche${S.round > 1 ? 's' : ''}.`
     : 'Les deux équipes tombent ensemble.';
 }
 
@@ -630,7 +655,10 @@ export const duelCanCharge = (S, u) => !S.duel433 || u.duelPlayer === S.duel433.
 
 export const duelTitle = S => {
   const D = S.duel433;
-  return D && D.g ? `Victoire de ${escapeHtml(D.names[D.g - 1])}` : 'Match nul';
+  if (S.online && S.onlineEnd === 'abandon') {
+    return 'Combat interrompu';
+  }
+  return D && D.g ? `Victoire ${ofName(escapeHtml(D.names[D.g - 1]))}` : 'Match nul';
 };
 
 function onCombat(S, opt, D0) {
@@ -748,6 +776,7 @@ export function init() {
     S.jit = true;
     S.coop = 0;
     S.noCatch = true;
+    S.online = !!D0.online;
   });
 
   HOOKS.combat.push(onCombat);
@@ -771,9 +800,9 @@ export function init() {
     }
     if (b.dataset.forfeitDialog === 'forfait' && battle && battle.duel433 && !battle.over) {
       shut('duel433r');
-      battle.forfeit = battle.duel433.j;
+      battle.forfeit = (battle.online && onlineSeat()) || battle.duel433.j;
       battle.over = 'win';
-      addLog(`${battle.duel433.names[battle.duel433.j - 1]} déclare forfait.`, 'sys');
+      addLog(`${battle.duel433.names[battle.forfeit - 1]} déclare forfait.`, 'sys');
       finish();
     }
   });
@@ -786,14 +815,14 @@ export function init() {
         return;
       }
       e.stopPropagation();
-      if (ui.busy) {
-        return;
+      if (ui.busy && !onlineWaiting()) {
+        return; // online, you can forfeit while the opponent plays
       }
       if (battle.over) {
         return leaveDuel();
       }
       const D = battle.duel433,
-        j = D.j;
+        j = (battle.online && onlineSeat()) || D.j; // online: your own seat
       overlay('duel433r', { mode: 'abandon', j, displayName: D.names[j - 1], other: D.names[2 - j] });
     },
     true
@@ -830,6 +859,10 @@ export function init() {
       }
       e.stopPropagation();
       $('#cbResult').hidden = true;
+      if (battle.online) {
+        leaveDuel(); // back to Camp › En ligne
+        return;
+      }
       if (b.dataset.res === 'again' && DUEL_CURRENT) {
         const C = JSON.parse(JSON.stringify(DUEL_CURRENT));
         C.names.reverse();

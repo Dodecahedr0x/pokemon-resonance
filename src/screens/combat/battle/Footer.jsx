@@ -5,6 +5,7 @@ import { currentActor } from '../../../engine/combat/tactical-engine.js';
 import { isCoopPlayerAlive } from '../../../engine/modes/coop.js';
 import { isEnemyTurn } from '../../../engine/combat/quick-battle.js';
 import { riddlePhase } from '../../../engine/modes/riddles.js';
+import { ONLINE, onlineFooter } from '../../../engine/modes/online-battle.js';
 import { turnFlow } from '../../../engine/combat/painted-board.js';
 import { getHost } from '../board/boardStore.js';
 import BoardTools from '../board/BoardTools.jsx';
@@ -93,7 +94,7 @@ function bar() {
       const r = battle.units.filter(u => u.side === 'a' && !u.ko && !u.acted).length;
       button = (
         <>
-          {D.j === 1 ? `Passer à ${D.names[1]}` : 'Fin de la manche'}
+          {battle.online ? 'Fin du tour' : D.j === 1 ? `Passer à ${D.names[1]}` : 'Fin de la manche'}
           {r ? (
             <>
               {' '}
@@ -107,6 +108,14 @@ function bar() {
       playerRef = <b className={'duel-player-' + D.j}>{D.names[D.j - 1]}</b>;
       phase = phase.replace('À vous : ', '').replace('Tous vos Pokémon', 'Tous ses Pokémon');
     }
+  }
+  // online battle: the opponent's turn, or a pause while they reconnect
+  const o = onlineFooter();
+  if (o) {
+    button = o.button;
+    phase = o.phase; // already names the opponent
+    playerRef = null;
+    disabled = true;
   }
   // guided tour (v4.78): no more "Fin du tour" (End of turn) during your phase
   const g = turnFlow.guide();
@@ -133,6 +142,21 @@ function bar() {
   return { disabled, actionButton: button, phase, player: playerRef, g, stepOf: step };
 }
 
+// Online battle: time left in the current turn. Keyed by the clock's end so the bar restarts on each `clock` message;
+// the duration is read once, so a re-render of the footer mid-turn does not make the bar jump.
+function OnlineClock({ end, mine }) {
+  const [ms] = useState(() => Math.max(0, end - Date.now()));
+  return (
+    <div
+      className={'battle-online-clock' + (mine ? ' is-mine' : '')}
+      style={{ '--clock-ms': `${ms}ms` }}
+      role="presentation"
+    >
+      <i />
+    </div>
+  );
+}
+
 export default function Footer() {
   const v = useBattleVersion('foot');
   const [lastStep, setLastStep] = useState(null);
@@ -146,6 +170,9 @@ export default function Footer() {
     tools = getHost().boardTools;
   return (
     <div className={barBottom.cls.join(' ')}>
+      {v > 0 && battle && battle.online && ONLINE.clock && !battle.over ? (
+        <OnlineClock key={ONLINE.clock.end} end={ONLINE.clock.end} mine={ONLINE.clock.j === ONLINE.match?.me} />
+      ) : null}
       {/* thumb-reach attacks (phone, v4.43): created on first use, then hidden */}
       {Q && (
         <div

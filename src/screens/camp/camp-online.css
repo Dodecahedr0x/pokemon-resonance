@@ -1,0 +1,70 @@
+/* Camp › En ligne (tabs/Online.jsx): your team, the connection status, the challenge in progress (received or sent)
+   and the list of players online. */
+
+.camp-online-team,
+.camp-online-status,
+.camp-online-empty {
+  margin: 0 0 var(--space-md);
+  color: var(--color-text-muted);
+}
+
+.camp-online-challenge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--color-line-plate);
+  border-radius: var(--radius-card);
+  background: var(--surface-plate);
+}
+/* the text takes its own line when the buttons do not fit beside it */
+.camp-online-challenge-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+/* Accepter and Refuser stay together */
+.camp-online-challenge-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-sm);
+}
+
+.camp-online-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* long names shrink instead of widening the card */
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.camp-online-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 44px;
+  padding: var(--space-2xs) var(--space-md);
+  border: 1px solid var(--color-line-plate);
+  border-radius: var(--radius-card);
+  background: var(--surface-plate);
+}
+
+.camp-online-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.camp-online-player .button {
+  flex: none;
+}
+
+.camp-online-busy {
+  flex: none;
+  color: var(--color-text-muted);
+}

@@ -17,6 +17,7 @@ import {
 import { PREFERENCES } from '../ui/preferences.js';
 import { impactWords } from '../progression/prestige.js';
 import { liveEvent } from './expressive-pokemon.js';
+import { hook } from '../core/hooks.js';
 
 let R0, cl01, eo;
 
@@ -1060,6 +1061,7 @@ function fxGuardPlat(e, dur) {
 
 /* hook into event playback */
 export function playEvent(ev) {
+  hook('event', ev);
   liveEvent(ev); // lunge toward the target, vibrations (v4.29)
   // the board changed (grass cut down): redraw it after the animation
   if (ev.some(x => x.e === 'terrain')) {

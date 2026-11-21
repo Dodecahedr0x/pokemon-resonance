@@ -55,6 +55,7 @@ export default [
       'eslint.config.js',
       'tools/style-snapshot/{plugin,diff}.js',
       'tools/rename-classes/*.mjs',
+      'server/**/*.js',
     ],
     languageOptions: { globals: { ...globals.node } },
   },

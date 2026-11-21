@@ -31,7 +31,20 @@ Then open the printed address (http://localhost:5173). `npm run build` produces 
 ## Deployment (Render)
 `render.yaml` is a Blueprint: a static site built by `npm ci && npm run build`, published from `dist/`. In Render: New › Blueprint, pick this repository; every push to `main` redeploys.
 
+The Blueprint also declares `pokemon-resonance-online`, a small Node WebSocket server (`server/`, free plan) for online battles: lobby, challenges, turn relay and clocks, all in memory, so a redeploy ends battles in progress. The static site gets its address at build time through `VITE_ONLINE_HOST`. Locally: `cd server && npm install && npm start` (port 8790), and `cd server && npm test` runs its smoke test.
+
 ## Release notes (in French, as shown to players)
+
+### Nouveautés v4.80 : combats en ligne
+- Nouvel onglet Camp › « En ligne » : la liste des dresseurs connectés, avec un bouton « Défier » pour chacun.
+- Un défi s’accepte ou se refuse ; sans réponse, il expire au bout de 30 secondes.
+- Chacun combat avec son équipe actuelle (les 4 premiers Pokémon), capacités apprises et objets tenus compris, sur un terrain symétrique tiré au sort.
+- Chacun joue à son tour sur son propre téléphone ; pendant le tour adverse, ses Pokémon se déplacent et attaquent sous vos yeux.
+- Une minute par tour : une barre de temps s’affiche au-dessus des boutons et devient rouge à la fin. Temps écoulé : le tour passe. Trois tours de suite sans jouer : le combat est perdu.
+- Connexion coupée : une minute pour revenir, et le combat reprend où il en était. Au-delà, l’adversaire l’emporte.
+- « Abandonner » déclare forfait, même pendant le tour adverse.
+- Les combats en ligne ne rapportent rien et ne sont pas enregistrés : ils sont là pour le plaisir.
+- Le premier défi de la journée peut prendre jusqu’à 30 secondes, le temps que le serveur se réveille.
 
 ### Nouveautés v4.79 : confort sur téléphone
 - Écran titre : le texte et le bouton « Toucher pour commencer » tiennent dans l'écran (ils étaient coupés à droite) ; la phrase verticale qui passait sur l'illustration disparaît sur téléphone.

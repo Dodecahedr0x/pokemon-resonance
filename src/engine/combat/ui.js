@@ -1256,6 +1256,7 @@ function onBattlePanelClick(e) {
     ui.undo = null;
     battle = JSON.parse(U.snap);
     battleLog.splice(0, Math.max(0, battleLog.length - U.log));
+    hook('undo', U);
     renderLog();
     clearAim();
     ui.sel = U.uid;

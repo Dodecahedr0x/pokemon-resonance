@@ -34,14 +34,70 @@ const FRIEND_POS = [
   [7, 2],
 ];
 
+const known = (table, k) => typeof k === 'string' && Object.hasOwn(table, k);
+
+/** A shared team (trainer card, online battle): up to 4 [species, learned TM, held item, shiny, inherited move],
+    unknown species, moves and items dropped. */
+export function sanitizeTeam(t) {
+  return (Array.isArray(t) ? t : [])
+    .filter(x => Array.isArray(x) && known(POKEMON, x[0]) && !POKEMON[x[0]].isEnemy)
+    .slice(0, 4)
+    .map(x => [
+      x[0],
+      known(MOVES, x[1]) ? x[1] : 0,
+      known(HELD_ITEMS, x[2]) ? x[2] : 0,
+      x[3] ? 1 : 0,
+      known(MOVES, x[4]) ? x[4] : 0,
+    ]);
+}
+
+/** The current team (first 4) in the shared-team format. */
+export function squadTeam() {
+  return squad.slice(0, 4).map(id => {
+    const b = POKEMON[id].base,
+      it = PROFILE.equipment[b];
+    return [
+      id,
+      PROFILE.learnedTms[b] || 0,
+      it && ownedItems().includes(it) ? it : 0,
+      isShinyOwned(b) ? 1 : 0,
+      (PROFILE.inherited || {})[b] || 0,
+    ];
+  });
+}
+
+/** A shared team member's learned moves and held item, applied to its battle unit. */
+export function applyTeamExtras(u, x) {
+  [x[1], x[4]].forEach(k => k && MOVES[k] && !u.mv.includes(k) && u.mv.push(k));
+  if (x[1]) {
+    u.ctm = x[1];
+  }
+  if (x[4]) {
+    u.hm = x[4];
+  }
+  const it = x[2];
+  if (it && HELD_ITEMS[it]) {
+    u.item = it;
+    if (it === 'ceinture') {
+      u.belt = true;
+    }
+    if (it === 'bandeau') {
+      u.pb = (u.pb || 0) + 2;
+    }
+    if (it === 'crinorage') {
+      u.pb = (u.pb || 0) + 1;
+    }
+    if (it === 'lentille' && (hasNx(u) || hasXp(u))) {
+      u.en = 1;
+    }
+  }
+}
+
 export function sanitizeFriend(a) {
   if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !/^[a-z0-9]{6,12}$/.test(a.id)) {
     return null;
   }
-  const t = (Array.isArray(a.t) ? a.t : [])
-    .filter(x => Array.isArray(x) && POKEMON[x[0]] && !POKEMON[x[0]].isEnemy)
-    .slice(0, 4)
-    .map(x => [x[0], MOVES[x[1]] ? x[1] : 0, HELD_ITEMS[x[2]] ? x[2] : 0, x[3] ? 1 : 0, MOVES[x[4]] ? x[4] : 0]);
+  const t = sanitizeTeam(a.t);
   if (!t.length) {
     return null;
   }
@@ -102,17 +158,7 @@ function exportSquadCode() {
       .replace(/[^a-z0-9]/g, '')
       .slice(0, 10);
   }
-  const T = squad.slice(0, 4).map(id => {
-    const b = POKEMON[id].base,
-      it = PROFILE.equipment[b];
-    return [
-      id,
-      PROFILE.learnedTms[b] || 0,
-      it && ownedItems().includes(it) ? it : 0,
-      isShinyOwned(b) ? 1 : 0,
-      (PROFILE.inherited || {})[b] || 0,
-    ];
-  });
+  const T = squadTeam();
   const o = {
     v: 1,
     id: PROFILE.tid,
@@ -283,31 +329,8 @@ function onCombat(S, opt, D0) {
     if (A) {
       A.t.forEach((x, j) => {
         const u = S.units.find(e => e.uid === 'e' + j);
-        if (!u) {
-          return;
-        }
-        [x[1], x[4]].forEach(k => k && MOVES[k] && !u.mv.includes(k) && u.mv.push(k));
-        if (x[1]) {
-          u.ctm = x[1];
-        }
-        if (x[4]) {
-          u.hm = x[4];
-        }
-        const it = x[2];
-        if (it && HELD_ITEMS[it]) {
-          u.item = it;
-          if (it === 'ceinture') {
-            u.belt = true;
-          }
-          if (it === 'bandeau') {
-            u.pb = (u.pb || 0) + 2;
-          }
-          if (it === 'crinorage') {
-            u.pb = (u.pb || 0) + 1;
-          }
-          if (it === 'lentille' && (hasNx(u) || hasXp(u))) {
-            u.en = 1;
-          }
+        if (u) {
+          applyTeamExtras(u, x);
         }
       });
     }

@@ -17,6 +17,17 @@ html.a11y-rm *::after {
   scroll-behavior: auto;
 }
 
+/* The online turn clock keeps shrinking: it shows the time left, it is not decoration. revert-layer gives it back the
+   animation set in the screens layer. */
+@media (prefers-reduced-motion: reduce) {
+  .battle-online-clock i {
+    animation: revert-layer;
+  }
+}
+html.a11y-rm .battle-online-clock i {
+  animation: revert-layer;
+}
+
 /* Pokémon skin animations off (html.pk-calme): the page header glows keep still */
 html.pk-calme .page-header::before,
 html.pk-calme .kicker::before {
