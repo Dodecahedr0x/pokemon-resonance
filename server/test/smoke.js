@@ -219,6 +219,29 @@ assert.equal(
 again.ws.close();
 await again.closed;
 
+// timeouts: a player who only ever answers `timeout` with a turn still loses after three
+const xan = client(url, 'xxxxxx', 'Xan');
+const yul = client(url, 'yyyyyy', 'Yul');
+await Promise.all([xan.open, yul.open]);
+await wait(50);
+xan.send({ t: 'challenge', to: pidOf(xan, 'Yul'), team: TEAM });
+const chY = await yul.next('challenged');
+yul.send({ t: 'answer', from: chY.from, ok: true, team: TEAM });
+await Promise.all([xan.next('start'), yul.next('start')]);
+let turnN = 0;
+[xan, yul].forEach(cl =>
+  cl.ws.on('message', raw => {
+    if (JSON.parse(raw).t === 'timeout') {
+      cl.send({ t: 'turn', n: turnN++, steps: [], state: null, final: false });
+    }
+  })
+);
+const ox = await xan.next('over');
+assert.equal(ox.reason, 'timeouts');
+assert.equal(turnN, 4); // each seat answered twice; the first seat's third timeout ends the match
+xan.ws.close();
+yul.ws.close();
+
 // heartbeat: a socket that never answers pings is terminated
 const mute = client(url, 'hhhhhh', 'Mute', 'test', { autoPong: false });
 await mute.open;

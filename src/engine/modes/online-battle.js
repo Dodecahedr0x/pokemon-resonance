@@ -27,7 +27,7 @@ import { vibrate } from '../audio/sound-effects.js';
 import { SCREEN_STATE } from '../ui/screen-state.js';
 import { refreshBattle } from '../../screens/combat/battle/battleStore.js';
 import { CAMP_TABS, renderCampPage } from './camp-challenges.js';
-import { duelPassTurn, duelScene } from './duel.js';
+import { duelPassTurn, duelScene, ofName } from './duel.js';
 import { applyTeamExtras, sanitizeTeam, squadTeam } from './friend-challenges.js';
 import { ONLINE_URL, ONLINE_VERSION } from './online-config.js';
 
@@ -53,10 +53,17 @@ let socket = null,
   warnTimer = null,
   pending = null, // last turn or forfeit sent: resent if the server never got it (see onResume)
   endSent = null, // match whose end (last turn or forfeit) this phone already sent
-  helloPending = false; // reconnected during a match: neither `start` nor `over` came yet
+  helloPending = false, // reconnected during a match: neither `start` nor `over` came yet
+  leftMatch = null, // match left (result closed) while its last turn or forfeit was still unsent
+  challengeSentAt = 0,
+  privateId = '';
 
-// Above this, a turn drops its intermediate states (the server refuses frames over 1 MiB).
-const TURN_MAX_CHARS = 700000;
+// Above this many bytes, a turn drops its intermediate states (the server refuses frames over 1 MiB).
+const TURN_MAX_BYTES = 700000;
+// After a page reload during a match: how long to try to rejoin it (server reconnect window + margin).
+const REJOIN_MS = 90000;
+// A tap on « Annuler » this soon after « Défier » is the same double tap (the button takes its place).
+const CANCEL_GUARD_MS = 800;
 
 export const onlineSeat = () => (ONLINE.match ? ONLINE.match.me : 0);
 const myTurn = () => !!(battle && battle.online && ONLINE.match && battle.duel433.j === ONLINE.match.me);
@@ -66,14 +73,23 @@ export const onlineWaiting = () => !!(battle && battle.online && !myTurn());
 const inMatch = () => !!(ONLINE.match || readLS('onlineMatch', ''));
 const validState = x => !!(x && typeof x === 'object' && Array.isArray(x.units) && x.duel433);
 
+/** The private id, read once per tab: another tab rewriting it must not make this one switch mid-session. */
 function playerId() {
+  if (privateId) {
+    return privateId;
+  }
   let id = readLS('onlineId', '');
   if (!/^[a-z0-9]{6,24}$/.test(id)) {
     id = (Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^a-z0-9]/g, '').slice(0, 16);
     writeLS('onlineId', id);
   }
+  privateId = id;
   return id;
 }
+
+const opponentName = () => (ONLINE.match ? ONLINE.match.names[2 - ONLINE.match.me] : '');
+/** The opponent's name during an online battle, or '' (battle panel). */
+export const onlineOpponent = () => (battle && battle.online ? opponentName() : '');
 
 function refresh() {
   if (SCREEN_STATE.campTab === 'online') {
@@ -225,10 +241,16 @@ function onMessage(m) {
   } else if (m.t === 'timeout') {
     onTimeout();
   } else if (m.t === 'paused') {
-    ONLINE.paused = { end: Date.now() + m.ms };
+    ONLINE.paused = { end: Date.now() + m.ms, s: Math.round(m.ms / 1000) };
     ONLINE.clock = null;
+    if (battle && battle.online && !battle.over) {
+      toast(`${opponentName()} s’est déconnecté : il a ${ONLINE.paused.s} secondes pour revenir.`);
+    }
   } else if (m.t === 'resumed') {
     ONLINE.paused = null;
+    if (battle && battle.online && !battle.over) {
+      toast(`${opponentName()} est de retour.`);
+    }
   } else if (m.t === 'over') {
     // after any turn still being shown: the final turn arrives just before `over`
     queue(onOver, m);
@@ -251,6 +273,7 @@ function onLobbyClick(e) {
       return void toast('Composez d’abord une équipe.');
     }
     ONLINE.outgoing = { to: id, name: p.name };
+    challengeSentAt = Date.now();
     send({ t: 'challenge', to: id, team });
     refresh();
     return;
@@ -262,7 +285,7 @@ function onLobbyClick(e) {
   const a = b.dataset.online;
   if (a === 'retry') {
     onlineConnect();
-  } else if (a === 'cancel' && ONLINE.outgoing) {
+  } else if (a === 'cancel' && ONLINE.outgoing && Date.now() - challengeSentAt > CANCEL_GUARD_MS) {
     send({ t: 'cancel' });
     ONLINE.outgoing = null;
   } else if ((a === 'accept' || a === 'decline') && ONLINE.incoming) {
@@ -279,6 +302,9 @@ function onLobbyClick(e) {
 /* ---------- match ---------- */
 
 function onStart(m) {
+  if (m.match === leftMatch) {
+    return; // left already: only its unsent end is still waiting for the server
+  }
   if (ONLINE.match && ONLINE.match.id === m.match && battle && battle.online) {
     return; // reconnection: the battle is still on this phone
   }
@@ -366,7 +392,7 @@ function onUndo(U) {
 
 function sendTurn(final) {
   const msg = { t: 'turn', n: turnNo, steps, state: snapshot(), final };
-  if (JSON.stringify(msg).length > TURN_MAX_CHARS) {
+  if (new TextEncoder().encode(JSON.stringify(msg)).length > TURN_MAX_BYTES) {
     msg.steps = steps.map(st => ({ ev: st.ev })); // the other phone plays the events on its current board
   }
   pending = msg;
@@ -526,6 +552,7 @@ const OVER_TEXT = {
 function closeMatch() {
   const M = ONLINE.match;
   ONLINE.match = null;
+  leftMatch = null;
   ONLINE.clock = null;
   ONLINE.paused = null;
   recording = false;
@@ -536,11 +563,13 @@ function closeMatch() {
   return M;
 }
 
-/** Ends the battle on screen; forfeit = the seat that lost by forfeit, or 0 (result from the board). */
-function endBattle(forfeit) {
-  if (forfeit) {
-    battle.forfeit = forfeit;
+/** Ends the battle on screen. loser = the seat that lost (forfeit, disconnect, timeouts), or 0 when it
+    was interrupted; reason = why (worded by duelUnder / duelTitle in modes/duel.js). */
+function endBattle(loser, reason) {
+  if (loser) {
+    battle.forfeit = loser;
   }
+  battle.onlineEnd = reason;
   battle.over = 'win';
   ui.busy = false;
   finish();
@@ -548,6 +577,9 @@ function endBattle(forfeit) {
 
 function onOver(m) {
   const M = closeMatch();
+  if (!M && (currentScreen !== 'camp' || SCREEN_STATE.campTab !== 'online')) {
+    onlineDisconnect(); // a match that ended while the page was closed: only connected to hear that
+  }
   if (!M || !battle || !battle.online || battle.over) {
     return;
   }
@@ -563,10 +595,10 @@ function onOver(m) {
   }
   if (m.winner === 1 || m.winner === 2) {
     toast(`Fin du combat : ${OVER_TEXT[m.reason] || 'abandon'}.`);
-    endBattle(3 - m.winner);
+    endBattle(3 - m.winner, m.reason);
   } else if (m.winner === 0) {
     toast('Combat annulé : les deux dresseurs sont partis.');
-    endBattle(0);
+    endBattle(0, 'abandon');
   }
 }
 
@@ -575,7 +607,7 @@ function endedWhileAway() {
     return;
   }
   toast('Le combat s’est terminé pendant votre absence.');
-  endBattle(0);
+  endBattle(0, 'abandon');
 }
 
 /** After an error while showing a message: take on its state if it has one, then carry on. */
@@ -607,6 +639,10 @@ function resync(m) {
 
 /** Leaving an online battle (modes/duel.js leaveDuel): the match is over for this phone. */
 export function onlineLeave() {
+  if (pending && ONLINE.match) {
+    leftMatch = ONLINE.match.id; // keep the match and the socket until the server has that end (`over`)
+    return;
+  }
   closeMatch();
 }
 
@@ -617,10 +653,13 @@ export function onlineFooter() {
   }
   const other = ONLINE.match.names[2 - ONLINE.match.me];
   if (ONLINE.paused) {
-    return { button: 'En attente…', phase: `${other} s’est déconnecté. Il a une minute pour revenir.` };
+    return {
+      button: 'En attente…',
+      phase: `${other} s’est déconnecté. Il a ${ONLINE.paused.s} secondes pour revenir.`,
+    };
   }
   if (!myTurn()) {
-    return { button: `Au tour de ${other}…`, phase: `${other} joue.` };
+    return { button: `Au tour ${ofName(other)}…`, phase: `${other} joue.` };
   }
   return null;
 }
@@ -651,5 +690,11 @@ export function init() {
   });
   if (readLS('onlineMatch', '')) {
     onlineConnect(); // the page was reloaded during a match: rejoin it
+    setTimeout(() => {
+      if (!ONLINE.match && readLS('onlineMatch', '') && ONLINE.status !== 'on') {
+        writeLS('onlineMatch', ''); // server out of reach: that match is over by now
+        onlineDisconnect();
+      }
+    }, REJOIN_MS);
   }
 }

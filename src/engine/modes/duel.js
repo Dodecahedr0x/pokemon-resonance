@@ -567,10 +567,23 @@ export function duelEnd(S, rew) {
   return [0, 0];
 }
 
+/** « de Bob », « d’Alice », « d’Hugo »: the French elision before a vowel or h. */
+export const ofName = n => (/^[aeiouyhàâäéèêëîïôöùûüœæ]/i.test(String(n)) ? 'd’' : 'de ') + n;
+
+// Online battles that ended without a last turn (modes/online-battle.js endBattle)
+const ONLINE_END = {
+  disconnect: n => `${n} s’est déconnecté.`,
+  timeouts: n => `${n} a laissé passer trois tours.`,
+  abandon: () => 'Le combat a été interrompu.',
+};
+
 export function duelUnder(S) {
   const D = S.duel433;
   if (!D) {
     return '';
+  }
+  if (S.online && ONLINE_END[S.onlineEnd]) {
+    return ONLINE_END[S.onlineEnd](escapeHtml(D.names[(S.forfeit || 1) - 1]));
   }
   if (D.w === 'forfait') {
     return `${escapeHtml(D.names[(S.forfeit || 1) - 1])} a déclaré forfait.`;
@@ -579,7 +592,7 @@ export function duelUnder(S) {
     return `Temps écoulé : ${escapeHtml(D.names[0])} garde ${duelHp(S, 1)} % de ses PV, ${escapeHtml(D.names[1])} ${duelHp(S, 2)} %.`;
   }
   return D.g
-    ? `Toute l’équipe de ${escapeHtml(D.names[2 - D.g])} est K.O. en ${S.round} manche${S.round > 1 ? 's' : ''}.`
+    ? `Toute l’équipe ${ofName(escapeHtml(D.names[2 - D.g]))} est K.O. en ${S.round} manche${S.round > 1 ? 's' : ''}.`
     : 'Les deux équipes tombent ensemble.';
 }
 
@@ -642,7 +655,10 @@ export const duelCanCharge = (S, u) => !S.duel433 || u.duelPlayer === S.duel433.
 
 export const duelTitle = S => {
   const D = S.duel433;
-  return D && D.g ? `Victoire de ${escapeHtml(D.names[D.g - 1])}` : 'Match nul';
+  if (S.online && S.onlineEnd === 'abandon') {
+    return 'Combat interrompu';
+  }
+  return D && D.g ? `Victoire ${ofName(escapeHtml(D.names[D.g - 1]))}` : 'Match nul';
 };
 
 function onCombat(S, opt, D0) {

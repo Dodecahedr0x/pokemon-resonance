@@ -1,5 +1,6 @@
 import Button from '../../../components/Button.jsx';
 import { battle } from '../../../engine/combat/ui.js';
+import { ofName } from '../../../engine/modes/duel.js';
 // Local duel (#duel433r, v4.33 · 068): relay screen between the two players, or
 // abandon confirmation. The clicks (data-forfeit-dialog) stay in the engine.
 // Online battles reuse the abandon confirmation (never the relay), asked of the local player.
@@ -31,7 +32,7 @@ export default function DuelRelay({ d }) {
             Manche {d.round} / {d.lim} · Joueur {d.j}
           </p>
           <h2 className="title" id="forfeit-dialog-t">
-            Au tour de {d.displayName}
+            Au tour {ofName(d.displayName)}
           </h2>
           <p className="lead">{d.sub}</p>
           <div className="duel-relay-scores">

@@ -45,6 +45,7 @@ import { resonanceBlockHtml } from '../../../engine/combat/resonant-form.js';
 import { battleStatesHtml, vigilButtonHtml } from '../../../engine/combat/intensity.js';
 import { turnFlow } from '../../../engine/combat/painted-board.js';
 import { isEnemyTurn } from '../../../engine/combat/quick-battle.js';
+import { onlineOpponent } from '../../../engine/modes/online-battle.js';
 import { useBattleVersion } from './battleStore.js';
 import { STEP, Hi, withoutTip } from './frag.jsx';
 
@@ -76,10 +77,11 @@ function Content() {
     return <OpponentTurn />;
   }
   if (ui.busy) {
+    const other = onlineOpponent(); // online: the other player is playing on their phone
     return (
       <div className="battle-panel-wait">
         <span className="spin" />
-        {ui.cutscene ? 'Évolution en cours…' : 'Les adversaires agissent…'}
+        {ui.cutscene ? 'Évolution en cours…' : other ? `${other} joue…` : 'Les adversaires agissent…'}
       </div>
     );
   }

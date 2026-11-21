@@ -118,6 +118,7 @@ export function createLobby(options = {}) {
       endMatch(m, 3 - j, 'timeouts');
       return;
     }
+    m.timedOut = j; // the turn this seat sends next answers the timeout: it does not reset the count
     send(bySeat(m, j), { t: 'timeout' });
     startClock(m); // fallback if the phone never answers
   }
@@ -149,6 +150,7 @@ export function createLobby(options = {}) {
       n: 0,
       state: null,
       timeouts: [0, 0],
+      timedOut: 0, // seat whose turn timed out, until it sends that turn
       timer: null,
       dropTimer: null,
       dropped: null, // private id of the player the match is waiting for
@@ -202,7 +204,11 @@ export function createLobby(options = {}) {
     }
     m.n++;
     m.state = msg.state ?? null;
-    m.timeouts[m.j - 1] = 0;
+    if (m.timedOut === m.j) {
+      m.timedOut = 0;
+    } else {
+      m.timeouts[m.j - 1] = 0; // a turn played in time
+    }
     send(bySeat(m, 3 - m.j), { t: 'turn', n: msg.n, steps: msg.steps, state: m.state, final: !!msg.final });
     if (msg.final) {
       endMatch(m, null, 'done');
