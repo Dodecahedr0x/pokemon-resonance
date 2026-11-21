@@ -28,13 +28,23 @@ const validTeam = t =>
 const validId = id => typeof id === 'string' && ID_RE.test(id);
 
 export function createLobby(options = {}) {
-  const T = { turnMs: 60000, reconnectMs: 60000, challengeMs: 30000, maxTimeouts: 3, pingMs: 25000, ...options };
+  const T = {
+    turnMs: 60000,
+    reconnectMs: 60000,
+    challengeMs: 30000,
+    maxTimeouts: 3,
+    pingMs: 25000,
+    missedOverMs: 600000,
+    ...options,
+  };
   // The hello id is private (it proves who reconnects); other clients only ever see the public pid.
   const players = new Map(); // id → { id, pid, name, v, ws, match, challenge }
   const byPid = new Map(); // pid → same record
   const sockets = new Set();
   let nextMatch = 1;
   const allMatches = new Set();
+  // A match that ended while a player was away: their `over`, kept for their next hello (by private id).
+  const missedOver = new Map(); // id → { msg, timer }
 
   const send = (p, msg) => {
     if (p && p.ws && p.ws.readyState === 1) {
@@ -165,10 +175,24 @@ export function createLobby(options = {}) {
       send(p, { t: 'over', winner, reason });
       p.match = null;
       if (!p.ws) {
+        clearMissedOver(id);
+        missedOver.set(id, {
+          msg: { t: 'over', winner, reason, match: m.id, state: m.state },
+          timer: setTimeout(() => missedOver.delete(id), T.missedOverMs),
+        });
         removePlayer(p);
       }
     });
     broadcastLobby();
+  }
+
+  function clearMissedOver(id) {
+    const x = missedOver.get(id);
+    if (x) {
+      clearTimeout(x.timer);
+      missedOver.delete(id);
+    }
+    return x;
   }
 
   function onTurn(p, msg) {
@@ -248,6 +272,10 @@ export function createLobby(options = {}) {
     Object.assign(p, { ws, name: cleanName(msg.name), v: String(msg.v || '').slice(0, 20) });
     if (p.match && previousWs !== ws) {
       resume(p);
+    }
+    const missed = clearMissedOver(p.id);
+    if (missed) {
+      send(p, missed.msg); // before the lobby: the phone ends the match it still shows
     }
     broadcastLobby();
     return p;
@@ -382,6 +410,7 @@ export function createLobby(options = {}) {
       clearTimeout(m.dropTimer);
     });
     players.forEach(p => p.challenge && clearTimeout(p.challenge.timer));
+    missedOver.forEach(x => clearTimeout(x.timer));
   }
 
   return { connect, stop };

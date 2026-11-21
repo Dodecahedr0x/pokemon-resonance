@@ -26,6 +26,7 @@
    journal(ev)               after reading the events of an action
    action(uid)               after the action of Pokémon uid
    event(ev)                 playEvent(): an action's events, after the state changed, before they play
+   undo(U)                   a move was just undone, battle restored from the undo record U (ui.undo)
    beforeBoard()             buildBoard(): before building the board
    boardBuilt()              buildBoard(): after
    boardRendered()           renderBoard(): after
@@ -65,6 +66,7 @@ export const HOOKS = {
   journal: [],
   action: [],
   event: [],
+  undo: [],
   beforeBoard: [],
   boardBuilt: [],
   boardRendered: [],

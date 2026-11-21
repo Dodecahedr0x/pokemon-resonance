@@ -195,6 +195,30 @@ const o3 = await p1.next('over');
 assert.equal(o3.reason, 'disconnect');
 assert.equal(o3.winner, s2.me);
 
+// coming back after the match ended: the missed `over` (match id, last state) arrives before the lobby, once
+const back = client(url, p2Id, 'Again');
+await back.open;
+await wait(50);
+const kinds = back.inbox.map(m => m.t);
+assert.ok(kinds.indexOf('over') >= 0 && kinds.indexOf('over') < kinds.indexOf('lobby'));
+assert.equal(kinds.includes('start'), false);
+const o4 = back.inbox.find(m => m.t === 'over');
+assert.equal(o4.reason, 'disconnect');
+assert.equal(o4.winner, s2.me);
+assert.equal(o4.match, s2.match);
+assert.ok('state' in o4);
+back.ws.close();
+await back.closed;
+const again = client(url, p2Id, 'Again');
+await again.open;
+await again.next('lobby');
+assert.equal(
+  again.inbox.some(m => m.t === 'over'),
+  false
+);
+again.ws.close();
+await again.closed;
+
 // heartbeat: a socket that never answers pings is terminated
 const mute = client(url, 'hhhhhh', 'Mute', 'test', { autoPong: false });
 await mute.open;

@@ -56,7 +56,7 @@ import { vigilStrike } from '../combat/intensity.js';
 import { battleDelay } from '../combat/quick-battle.js';
 import { CAMP_TABS, renderCampPage } from './camp-challenges.js';
 import { TUTORIAL_LIST } from '../ui/tutorial-chapters.js';
-import { onlineHandoff, onlineSeat } from './online-battle.js';
+import { onlineHandoff, onlineLeave, onlineSeat, onlineWaiting } from './online-battle.js';
 
 let DUEL_STATE, DUEL_CURRENT, STAT_MAX;
 export { DUEL_TERRAINS, DUEL_STATE, STAT_MAX, duelOrder, duelNew, duelStep }; // read by Camp › Duel (src/screens/camp)
@@ -267,6 +267,9 @@ function launchDuel(C) {
 function leaveDuel() {
   const hp = launchDuel.prev,
     online = !!(battle && battle.online);
+  if (online) {
+    onlineLeave();
+  }
   __set_battle(null);
   __set_selectedScenario(hp && SCENARIOS[hp] && !SCENARIOS[hp].noProgress ? hp : 'gue');
   backToPrep();
@@ -796,7 +799,7 @@ export function init() {
         return;
       }
       e.stopPropagation();
-      if (ui.busy && !battle.online) {
+      if (ui.busy && !onlineWaiting()) {
         return; // online, you can forfeit while the opponent plays
       }
       if (battle.over) {

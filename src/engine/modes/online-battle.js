@@ -50,10 +50,21 @@ let socket = null,
   steps = [],
   turnNo = 0,
   replay = Promise.resolve(),
-  warnTimer = null;
+  warnTimer = null,
+  pending = null, // last turn or forfeit sent: resent if the server never got it (see onResume)
+  endSent = null, // match whose end (last turn or forfeit) this phone already sent
+  helloPending = false; // reconnected during a match: neither `start` nor `over` came yet
+
+// Above this, a turn drops its intermediate states (the server refuses frames over 1 MiB).
+const TURN_MAX_CHARS = 700000;
 
 export const onlineSeat = () => (ONLINE.match ? ONLINE.match.me : 0);
 const myTurn = () => !!(battle && battle.online && ONLINE.match && battle.duel433.j === ONLINE.match.me);
+/** Online and the opponent is playing (you can still forfeit). */
+export const onlineWaiting = () => !!(battle && battle.online && !myTurn());
+// A match on this phone, or one left by a page reload (rejoined at startup).
+const inMatch = () => !!(ONLINE.match || readLS('onlineMatch', ''));
+const validState = x => !!(x && typeof x === 'object' && Array.isArray(x.units) && x.duel433);
 
 function playerId() {
   let id = readLS('onlineId', '');
@@ -99,7 +110,15 @@ export function onlineConnect() {
   ws.onopen = () => {
     retry = 0;
     ONLINE.status = 'on';
-    send({ t: 'hello', id: playerId(), name: PROFILE.name || 'Dresseur', v: ONLINE_VERSION });
+    const match = ONLINE.match ? ONLINE.match.id : readLS('onlineMatch', '');
+    helloPending = !!match;
+    send({
+      t: 'hello',
+      id: playerId(),
+      name: PROFILE.name || 'Dresseur',
+      v: ONLINE_VERSION,
+      match: match || undefined,
+    });
     refresh();
   };
   ws.onmessage = e => {
@@ -111,7 +130,7 @@ export function onlineConnect() {
     }
     onMessage(m);
   };
-  ws.onclose = () => {
+  ws.onclose = e => {
     if (socket !== ws) {
       return;
     }
@@ -121,14 +140,17 @@ export function onlineConnect() {
     ONLINE.outgoing = null;
     ONLINE.status = 'lost';
     refresh();
-    if (ONLINE.match || SCREEN_STATE.campTab === 'online') {
+    if (e.code === 4000) {
+      return; // replaced by this player's other tab or phone: « Réessayer » takes it back
+    }
+    if (inMatch() || SCREEN_STATE.campTab === 'online') {
       retryTimer = setTimeout(onlineConnect, Math.min(10000, 1000 * 2 ** retry++));
     }
   };
 }
 
 export function onlineDisconnect() {
-  if (ONLINE.match) {
+  if (inMatch()) {
     return;
   }
   clearTimeout(retryTimer); // also stops the retries after a lost connection
@@ -150,9 +172,31 @@ const END_TEXT = {
   gone: n => `${n} n’est plus disponible.`,
 };
 
+/** Runs a match message after the previous ones; an error is logged and the phone resyncs. */
+function queue(f, m) {
+  replay = replay
+    .then(() => f(m))
+    .catch(err => {
+      console.error('[Resonance] online battle', err);
+      resync(m);
+    });
+}
+
 function onMessage(m) {
+  if (m.t === 'start' || m.t === 'over') {
+    helloPending = false;
+  }
   if (m.t === 'lobby') {
     ONLINE.players = Array.isArray(m.players) ? m.players : [];
+    if (helloPending) {
+      helloPending = false; // the server no longer knows this match
+      writeLS('onlineMatch', '');
+      if (ONLINE.match) {
+        queue(endedWhileAway);
+      } else if (currentScreen !== 'camp' || SCREEN_STATE.campTab !== 'online') {
+        onlineDisconnect(); // only connected to rejoin that match
+      }
+    }
   } else if (m.t === 'challenged') {
     ONLINE.incoming = { from: m.from, name: m.name };
     toast(`${m.name} vous défie !`);
@@ -172,9 +216,10 @@ function onMessage(m) {
   } else if (m.t === 'start') {
     onStart(m);
   } else if (m.t === 'turn') {
-    replay = replay.then(() => showTurn(m));
+    pending = null; // the opponent played: the server had this phone's last turn
+    queue(showTurn, m);
   } else if (m.t === 'resume') {
-    replay = replay.then(() => onResume(m)); // after any turn still being shown
+    queue(onResume, m); // after any turn still being shown
   } else if (m.t === 'clock') {
     onClock(m);
   } else if (m.t === 'timeout') {
@@ -186,7 +231,7 @@ function onMessage(m) {
     ONLINE.paused = null;
   } else if (m.t === 'over') {
     // after any turn still being shown: the final turn arrives just before `over`
-    replay = replay.then(() => onOver(m));
+    queue(onOver, m);
   }
   refresh();
 }
@@ -244,6 +289,9 @@ function onStart(m) {
     return;
   }
   ONLINE.match = { id: m.match, me: m.me, names: m.names };
+  writeLS('onlineMatch', m.match);
+  pending = null;
+  endSent = null;
   ONLINE.incoming = null;
   ONLINE.outgoing = null;
   ONLINE.paused = null;
@@ -291,6 +339,7 @@ function onCombat(S, _opt, D0) {
       const u = S.units.find(v => v.uid === (i === 0 ? 'a' : 'e') + j);
       if (u) {
         applyTeamExtras(u, x);
+        u.shiny = !!x[3]; // the team's, not this phone's collection
       }
     })
   );
@@ -302,12 +351,26 @@ function snapshot() {
 
 function onEvent(ev) {
   if (recording && battle && battle.online) {
+    if (ui.undo && ui.undo.steps === undefined) {
+      ui.undo.steps = steps.length; // an undone move takes its steps back (onUndo)
+    }
     steps.push({ s: snapshot(), ev });
   }
 }
 
+function onUndo(U) {
+  if (recording && U && U.steps !== undefined) {
+    steps.length = Math.min(steps.length, U.steps);
+  }
+}
+
 function sendTurn(final) {
-  send({ t: 'turn', n: turnNo, steps, state: snapshot(), final });
+  const msg = { t: 'turn', n: turnNo, steps, state: snapshot(), final };
+  if (JSON.stringify(msg).length > TURN_MAX_CHARS) {
+    msg.steps = steps.map(st => ({ ev: st.ev })); // the other phone plays the events on its current board
+  }
+  pending = msg;
+  send(msg);
   turnNo++;
   steps = [];
   recording = false;
@@ -330,6 +393,9 @@ function lockInput() {
 }
 
 function startMyTurn() {
+  if (!myTurn()) {
+    return;
+  }
   recording = true;
   steps = [];
   ui.busy = false;
@@ -353,8 +419,10 @@ async function showTurn(m) {
     if (!ONLINE.match || !battle || battle.over) {
       return;
     }
-    adopt(st.s);
-    renderAll();
+    if (st.s) {
+      adopt(st.s);
+      renderAll();
+    }
     playEvent(st.ev || []);
     await wait(battleDelay(200, 380, 900));
   }
@@ -375,14 +443,25 @@ async function showTurn(m) {
 }
 
 function onResume(m) {
-  if (!ONLINE.match || !battle || !battle.online || battle.over) {
+  if (!ONLINE.match) {
+    return;
+  }
+  if (pending) {
+    if (pending.t === 'forfeit' || m.n === pending.n) {
+      send(pending); // the server never got it: send it again and stay as we are
+      return;
+    }
+    pending = null; // the server has it
+  }
+  if (!battle || !battle.online || battle.over) {
     return;
   }
   // same turn count: this phone's state is current; otherwise (a turn delivered while away) take the server's
   const sameBattle = turnNo === m.n;
   turnNo = m.n;
-  if (m.state && !sameBattle) {
+  if (validState(m.state) && !sameBattle) {
     adopt(m.state);
+    recording = false;
     buildBoard();
     renderAll();
     if (battle.over) {
@@ -390,7 +469,7 @@ function onResume(m) {
       return;
     }
   }
-  if (m.j === ONLINE.match.me) {
+  if (m.j === ONLINE.match.me && myTurn()) {
     if (!recording) {
       startMyTurn();
     }
@@ -424,13 +503,16 @@ async function onTimeout() {
 }
 
 function onBattleEnd() {
-  if (!battle || !battle.online || !ONLINE.match) {
+  if (!battle || !battle.online || !ONLINE.match || endSent === ONLINE.match.id) {
     return;
   }
   if (recording) {
+    endSent = ONLINE.match.id;
     sendTurn(true);
   } else if (battle.forfeit === ONLINE.match.me) {
-    send({ t: 'forfeit' });
+    endSent = ONLINE.match.id;
+    pending = { t: 'forfeit' };
+    send(pending);
   }
 }
 
@@ -440,26 +522,92 @@ const OVER_TEXT = {
   forfeit: 'forfait',
 };
 
-function onOver(m) {
+/** The match is over on the server: forget it (the battle stays on screen until its result is shown). */
+function closeMatch() {
   const M = ONLINE.match;
   ONLINE.match = null;
   ONLINE.clock = null;
   ONLINE.paused = null;
   recording = false;
+  pending = null;
   clearTimeout(warnTimer);
+  writeLS('onlineMatch', '');
   refresh();
+  return M;
+}
+
+/** Ends the battle on screen; forfeit = the seat that lost by forfeit, or 0 (result from the board). */
+function endBattle(forfeit) {
+  if (forfeit) {
+    battle.forfeit = forfeit;
+  }
+  battle.over = 'win';
+  ui.busy = false;
+  finish();
+}
+
+function onOver(m) {
+  const M = closeMatch();
   if (!M || !battle || !battle.online || battle.over) {
     return;
   }
+  if (validState(m.state)) {
+    // sent on reconnection after a match that ended meanwhile: its last state first
+    adopt(m.state);
+    buildBoard();
+    renderAll();
+    if (battle.over) {
+      finish();
+      return;
+    }
+  }
   if (m.winner === 1 || m.winner === 2) {
     toast(`Fin du combat : ${OVER_TEXT[m.reason] || 'abandon'}.`);
-    battle.forfeit = 3 - m.winner;
-    battle.over = 'win';
-    ui.busy = false;
-    finish();
+    endBattle(3 - m.winner);
   } else if (m.winner === 0) {
     toast('Combat annulé : les deux dresseurs sont partis.');
+    endBattle(0);
   }
+}
+
+function endedWhileAway() {
+  if (!closeMatch() || !battle || !battle.online || battle.over) {
+    return;
+  }
+  toast('Le combat s’est terminé pendant votre absence.');
+  endBattle(0);
+}
+
+/** After an error while showing a message: take on its state if it has one, then carry on. */
+function resync(m) {
+  try {
+    if (!battle || !battle.online) {
+      return;
+    }
+    if (validState(m && m.state)) {
+      adopt(m.state);
+      if (m.t === 'turn' && Number.isInteger(m.n)) {
+        turnNo = m.n + 1;
+      } else if (m.t === 'resume' && Number.isInteger(m.n)) {
+        turnNo = m.n;
+      }
+      buildBoard();
+      renderAll();
+    }
+    if (battle.over) {
+      finish();
+    } else if (myTurn()) {
+      recording = false;
+      startMyTurn();
+    }
+  } catch (err) {
+    console.error('[Resonance] online battle resync', err);
+  }
+}
+
+/** Leaving an online battle (modes/duel.js leaveDuel): the match is over for this phone. */
+export function onlineLeave() {
+  closeMatch();
 }
 
 /** Battle footer while online: text when it is not your turn, or null. */
@@ -484,6 +632,7 @@ export function init() {
   }
   HOOKS.combat.push(onCombat);
   HOOKS.event.push(onEvent);
+  HOOKS.undo.push(onUndo);
   HOOKS.battleEnd.push(onBattleEnd);
   document.addEventListener('click', onLobbyClick);
   // leaving the En ligne tab (or the Camp) takes you out of the lobby
@@ -496,8 +645,11 @@ export function init() {
     }
   });
   HOOKS.page.push(() => {
-    if ((currentScreen !== 'camp' || SCREEN_STATE.campTab !== 'online') && !ONLINE.match) {
-      onlineDisconnect();
+    if (currentScreen !== 'camp' || SCREEN_STATE.campTab !== 'online') {
+      onlineDisconnect(); // kept while in a match
     }
   });
+  if (readLS('onlineMatch', '')) {
+    onlineConnect(); // the page was reloaded during a match: rejoin it
+  }
 }
